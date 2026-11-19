@@ -1,6 +1,8 @@
 from rest_framework.permissions import BasePermission
 from .models import CustomUser
 
+from rest_framework.permissions import BasePermission
+
 
 class IsAdminUser(BasePermission):
     def has_permission(self, request, view):
@@ -30,3 +32,20 @@ class IsAssignedHotelStaff(BasePermission):
             return obj.hotel_id == request.user.hotel_assignment_id
         
         return False
+
+
+
+
+
+
+def HasModulePermission(perm_code):
+    class _HasModulePermission(BasePermission):
+        message = f"Missing required permission: {perm_code}"
+
+        def has_permission(self, request, view):
+            user = request.user
+            if not user or not user.is_authenticated:
+                return False
+            return user.has_perm_code(perm_code)
+
+    return _HasModulePermission

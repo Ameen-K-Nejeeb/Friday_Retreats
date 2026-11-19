@@ -13,6 +13,10 @@ from .views import (
     AdminUserDetailView,
     SetInvitedPasswordView,
     AdminResendInviteView,
+    AdminPermissionListView,
+    AdminRoleListCreateView,
+    AdminRoleDetailView,
+    AdminDashboardOverviewView,
 
     GoogleAuthView,
 )
@@ -41,4 +45,10 @@ urlpatterns = [
 
     path('set-password/', SetInvitedPasswordView.as_view(), name='set-invited-password'),
     path('admin/staff/<int:pk>/resend-invite/', AdminResendInviteView.as_view(), name='admin-resend-invite'),
+
+    path('admin/permissions/', AdminPermissionListView.as_view(), name='admin-permissions-list'),
+    path('admin/roles/', AdminRoleListCreateView.as_view(), name='admin-roles-list-create'),
+    path('admin/roles/<int:pk>/', AdminRoleDetailView.as_view(), name='admin-role-detail'),
+
+    path('admin/dashboard/overview/', AdminDashboardOverviewView.as_view(), name='admin-dashboard-overview'),
 ]

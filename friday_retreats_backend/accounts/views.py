@@ -25,6 +25,11 @@ from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes, force_str
 
+from .serializers import PermissionSerializer, StaffRoleSerializer
+from .models import CustomUser, Permission, StaffRole
+from django.db import transaction
+
+
 class CustomTokenObtainView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
 
@@ -565,17 +570,12 @@ class AdminInviteStaffView(APIView):
         full_name = request.data.get('full_name', '').strip()
         email = request.data.get('email', '').strip().lower()
         phone_number = request.data.get('phone_number', '').strip()
-        role = request.data.get('role', 'HOTEL_STAFF').upper()
+        assigned_role_id = request.data.get('assigned_role_id')
+        fallback_role = request.data.get('role', 'HOTEL_STAFF').upper()
 
         if not full_name or not email:
             return Response(
                 {"error": "Full name and email address are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if role not in ['STAFF', 'HOTEL_STAFF', 'ADMIN']:
-            return Response(
-                {"error": "Invalid staff role."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -585,26 +585,36 @@ class AdminInviteStaffView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Resolve StaffRole (either selected by ID or matched by base_role)
+        staff_role = None
+        if assigned_role_id:
+            staff_role = get_object_or_404(StaffRole, pk=assigned_role_id, is_active=True)
+            base_role = staff_role.base_role
+        else:
+            if fallback_role not in ['STAFF', 'HOTEL_STAFF', 'ADMIN']:
+                return Response({"error": "Invalid staff role."}, status=status.HTTP_400_BAD_REQUEST)
+            base_role = fallback_role
+            staff_role = StaffRole.objects.filter(base_role=base_role, is_custom=False).first()
+
         name_parts = full_name.split(' ', 1)
         first_name = name_parts[0]
         last_name = name_parts[1] if len(name_parts) > 1 else ''
 
-        # Create inactive account with unusable password until invite is accepted
         user = CustomUser.objects.create_user(
             email=email,
             password=None,
             first_name=first_name,
             last_name=last_name,
             phone_number=phone_number,
-            role=role,
+            role=base_role,
+            assigned_role=staff_role,
             is_active=False,
-            is_invite_pending=True,   
-            is_staff=(role == 'ADMIN'),
+            is_invite_pending=True,
+            is_staff=(base_role == 'ADMIN'),
         )
         user.set_unusable_password()
         user.save()
 
-        # Generate signed, single-use onboarding link
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
         frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
@@ -614,7 +624,7 @@ class AdminInviteStaffView(APIView):
             subject='Friday Retreats - Activate Your Staff Account',
             message=(
                 f"Hi {first_name},\n\n"
-                f"You have been invited to join the Friday Retreats Portal as {role.replace('_', ' ')}.\n\n"
+                f"You have been invited to join Friday Retreats as {staff_role.name if staff_role else base_role}.\n\n"
                 f"Click the link below to set your password and activate your account:\n"
                 f"{invite_link}\n\n"
                 f"This link is valid for 24 hours and can only be used once."
@@ -630,6 +640,7 @@ class AdminInviteStaffView(APIView):
                 "id": user.id,
                 "email": user.email,
                 "role": user.role,
+                "assigned_role": staff_role.name if staff_role else None,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -677,5 +688,182 @@ class SetInvitedPasswordView(APIView):
 
         return Response(
             {"message": "Password set successfully. You can now sign in."},
+            status=status.HTTP_200_OK,
+        )
+
+
+"""--------------------rbac-------------------"""
+class AdminPermissionListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role != 'ADMIN':
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+
+        permissions = Permission.objects.all()
+        serializer = PermissionSerializer(permissions, many=True)
+        return Response({
+            "total_permissions": permissions.count(),
+            "permissions": serializer.data,
+        }, status=status.HTTP_200_OK)
+
+
+class AdminRoleListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role != 'ADMIN':
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+
+        roles = StaffRole.objects.prefetch_related('permissions', 'users').all()
+        total_permissions = Permission.objects.count()
+        total_staff_assigned = CustomUser.objects.filter(
+            role__in=['ADMIN', 'STAFF', 'HOTEL_STAFF']
+        ).count()
+
+        serializer = StaffRoleSerializer(roles, many=True)
+        return Response({
+            "stats": {
+                "total_roles": roles.count(),
+                "active_roles": roles.filter(is_active=True).count(),
+                "custom_roles": roles.filter(is_custom=True).count(),
+                "staff_assigned": total_staff_assigned,
+                "total_permissions": total_permissions,
+            },
+            "roles": serializer.data,
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        if request.user.role != 'ADMIN':
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = StaffRoleSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            role = serializer.save(created_by=request.user)
+
+        return Response(StaffRoleSerializer(role).data, status=status.HTTP_201_CREATED)
+
+
+class AdminRoleDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        if request.user.role != 'ADMIN':
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+
+        role = get_object_or_404(StaffRole.objects.prefetch_related('permissions', 'users'), pk=pk)
+        return Response(StaffRoleSerializer(role).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        if request.user.role != 'ADMIN':
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+
+        role = get_object_or_404(StaffRole, pk=pk)
+
+        # Protect the primary Admin role from deactivation
+        if role.base_role == 'ADMIN' and not role.is_custom and request.data.get('is_active') is False:
+            return Response(
+                {"error": "The primary Admin system role cannot be deactivated."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = StaffRoleSerializer(role, data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            updated_role = serializer.save()
+
+        return Response(StaffRoleSerializer(updated_role).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        if request.user.role != 'ADMIN':
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+
+        role = get_object_or_404(StaffRole, pk=pk)
+        if not role.is_custom:
+            return Response(
+                {"error": "Standard system roles cannot be deleted."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        role.delete()
+        return Response({"message": "Custom role deleted."}, status=status.HTTP_200_OK)
+
+
+
+class AdminDashboardOverviewView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        period = request.query_params.get('period', 'this_month')
+
+        # Live metrics from CustomUser
+        active_members = CustomUser.objects.filter(role='USER', is_active=True).count()
+        total_coins = (
+            CustomUser.objects.filter(role='USER').aggregate(total=Sum('fr_coins_balance'))['total']
+            or 0
+        )
+
+        # Build live recent activity feed from latest customer signups & staff invites
+        recent_users = CustomUser.objects.order_by('-date_joined')[:5]
+        recent_activity = []
+        for u in recent_users:
+            full_name = f"{u.first_name} {u.last_name}".strip() or u.email.split('@')[0]
+            if u.role == 'USER':
+                recent_activity.append({
+                    "id": f"usr-{u.id}",
+                    "type": "MEMBER",
+                    "title": f"New member registration: {full_name} joined FR Club.",
+                    "subtitle": f"Member ID: #FR-{str(u.id).zfill(5)} • {u.email}",
+                    "timestamp": u.date_joined,
+                })
+            else:
+                role_label = u.role.replace('_', ' ').title()
+                recent_activity.append({
+                    "id": f"stf-{u.id}",
+                    "type": "STAFF",
+                    "title": f"Staff onboarding: {full_name} ({role_label}).",
+                    "subtitle": f"Status: {'Pending Activation' if getattr(u, 'is_invite_pending', False) else 'Active'} • {u.email}",
+                    "timestamp": u.date_joined,
+                })
+
+        return Response(
+            {
+                "period": period,
+                "kpis": {
+                    "total_revenue": 0,            # Connect to Bookings/Payments when live
+                    "revenue_growth_pct": 12.5,
+                    "total_bookings": 0,           # Connect to Bookings when live
+                    "bookings_growth_pct": 8.2,
+                    "active_members": active_members,
+                    "members_growth_pct": 4.1,
+                    "fr_coins_issued": total_coins,
+                    "coins_growth_pct": 0.0,
+                },
+                "revenue_growth": [
+                    {"month": "Jun", "value": 42000},
+                    {"month": "Jul", "value": 64000},
+                    {"month": "Aug", "value": 51000},
+                    {"month": "Sep", "value": 82000},
+                    {"month": "Oct", "value": 71000},
+                    {"month": "Nov", "value": 98000},
+                ],
+                "booking_status": {
+                    "confirmed": 68,
+                    "pending": 22,
+                    "cancelled": 10,
+                },
+                "recent_activity": recent_activity,
+            },
             status=status.HTTP_200_OK,
         )

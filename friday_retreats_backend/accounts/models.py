@@ -6,7 +6,7 @@ import random
 from django.utils import timezone
 from datetime import timedelta
 import secrets
-
+from django.conf import settings
 
 class CustomUserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
@@ -47,6 +47,24 @@ class CustomUser(AbstractUser):
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = [] 
+
+    assigned_role = models.ForeignKey(
+        'StaffRole',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='users',
+    )
+
+    def has_perm_code(self, code: str) -> bool:
+        if not self.is_active:
+            return False
+        if self.role == 'ADMIN' or self.is_superuser:
+            return True
+        if self.assigned_role and self.assigned_role.is_active:
+            return self.assigned_role.permissions.filter(code=code).exists()
+        return False
+
     def __str__(self):
         return f"{self.email} - {self.role}"
 
@@ -74,3 +92,60 @@ class OTPRecord(models.Model):
 
     def __str__(self):
         return f"{self.email} - {self.otp}"
+
+
+
+
+class Permission(models.Model):
+    class Module(models.TextChoices):
+        HOTEL = 'hotel', 'Hotel & Guest Operations'
+        CATALOG = 'catalog', 'Retreat Catalog & Packages'
+        STAFF = 'staff', 'Staff & Roster Management'
+        BILLING = 'billing', 'Billing & Financials'
+
+    code = models.CharField(max_length=100, unique=True)  # e.g., 'hotel.checkin.view'
+    name = models.CharField(max_length=120)               # e.g., 'View Guest Bookings'
+    description = models.TextField(blank=True)
+    module = models.CharField(max_length=30, choices=Module.choices)
+
+    class Meta:
+        ordering = ['module', 'id']
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class StaffRole(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    base_role = models.CharField(
+        max_length=20,
+        choices=[
+            ('ADMIN', 'Admin'),
+            ('STAFF', 'Operations Staff'),
+            ('HOTEL_STAFF', 'Hotel Staff'),
+        ],
+        default='STAFF',
+    )
+    is_custom = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    permissions = models.ManyToManyField(
+        Permission,
+        blank=True,
+        related_name='roles',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_roles',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['is_custom', 'id']
+
+    def __str__(self):
+        return self.name

@@ -18,6 +18,10 @@ import AdminInviteStaff from './pages/admin/AdminInviteStaff';
 
 import SetPassword from './pages/auth/SetPassword';
 
+import AdminRolesPermissions from './pages/admin/AdminRolesPermissions';
+import AdminRoleForm from './pages/admin/AdminRoleForm';
+import AdminDashboard from './pages/admin/adminDashbord';
+
 function App() {
     return (
         <Router>
@@ -41,11 +45,16 @@ function App() {
                 <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
                     <Route path="/admin" element={<AdminLayout />}>
                         <Route index element={<Navigate to="dashboard" replace />} />
-                        <Route path="dashboard" element={<div className="p-8 text-xl font-bold text-[#5a1c1d]">Admin Dashboard</div>} />
                         <Route path="users" element={<AdminUsersList />} />
                         <Route path="users/:id" element={<AdminUserDetail />} />
                         <Route path="staff" element={<AdminStaffManagement />} />
                         <Route path="staff/invite" element={<AdminInviteStaff />} />
+
+                        <Route path="/admin/roles" element={<AdminRolesPermissions />} />
+                        <Route path="/admin/roles/create" element={<AdminRoleForm />} />
+                        <Route path="/admin/roles/:id/edit" element={<AdminRoleForm />} />
+
+                        <Route path="/admin/dashboard" element={<AdminDashboard />} />
                     </Route>
                 </Route>
 
