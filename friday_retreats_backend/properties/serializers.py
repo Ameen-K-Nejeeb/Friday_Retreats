@@ -1,11 +1,273 @@
+import json
+from datetime import date
 from rest_framework import serializers
-from .models import DailyInventory, RoomType
+from accounts.models import CustomUser
+from .models import (
+    CustomAmenity,
+    Hotel,
+    HotelImage,
+    InventoryAdjustmentLog,
+    RoomInventory,
+    RoomType,
+)
 
 
-class DailyInventorySerializer(serializers.ModelSerializer):
-    room_name = serializers.CharField(source="room_type.name", read_only=True)
-    available_rooms = serializers.ReadOnlyField()
+class JSONListField(serializers.Field):
+    def to_representation(self, value):
+        return value if isinstance(value, list) else []
+
+    def to_internal_value(self, data):
+        if isinstance(data, list):
+            return [str(item).strip() for item in data if str(item).strip()]
+        if isinstance(data, str):
+            raw = data.strip()
+            if not raw:
+                return []
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(item).strip() for item in parsed if str(item).strip()]
+            except json.JSONDecodeError:
+                return [item.strip() for item in raw.split(',') if item.strip()]
+        raise serializers.ValidationError("Must be a list of strings.")
+
+
+class HotelImageSerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
 
     class Meta:
-        model = DailyInventory
-        fields = ['id', 'date', 'room_name', 'booked_count', 'blocked_count', 'available_rooms']
+        model = HotelImage
+        fields = ['id', 'image', 'image_url', 'caption', 'is_featured', 'uploaded_at']
+        extra_kwargs = {'image': {'write_only': True}}
+
+    def get_image_url(self, obj):
+        request = self.context.get('request')
+        if obj.image:
+            return request.build_absolute_uri(obj.image.url) if request else obj.image.url
+        return None
+
+
+class CustomAmenitySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CustomAmenity
+        fields = ['id', 'name', 'category', 'description', 'icon', 'created_at']
+        read_only_fields = ['created_at']
+
+
+class RoomTypeSerializer(serializers.ModelSerializer):
+    amenities = JSONListField(required=False, default=list)
+    image_url = serializers.SerializerMethodField()
+    available_today = serializers.SerializerMethodField()
+    booked_today = serializers.SerializerMethodField()
+    blocked_today = serializers.SerializerMethodField()
+    min_allowed_inventory = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoomType
+        fields = [
+            'id',
+            'hotel',
+            'name',
+            'room_category',
+            'description',
+            'bed_type',
+            'num_beds',
+            'room_size_sqft',
+            'max_adults',
+            'max_children',
+            'base_price',
+            'total_rooms',
+            'available_today',
+            'booked_today',
+            'blocked_today',
+            'min_allowed_inventory',
+            'amenities',
+            'image',
+            'image_url',
+            'is_active',
+            'created_at',
+        ]
+        read_only_fields = ['hotel', 'created_at']
+        extra_kwargs = {'image': {'write_only': True, 'required': False}}
+
+    def get_image_url(self, obj):
+        request = self.context.get('request')
+        if obj.image:
+            return request.build_absolute_uri(obj.image.url) if request else obj.image.url
+        return None
+
+    def _today_inventory(self, obj):
+        if not hasattr(obj, '_cached_today_inv'):
+            obj._cached_today_inv = RoomInventory.objects.filter(
+                room_type=obj, date=date.today()
+            ).first()
+        return obj._cached_today_inv
+
+    def get_booked_today(self, obj):
+        inv = self._today_inventory(obj)
+        return inv.booked_rooms if inv else 0
+
+    def get_blocked_today(self, obj):
+        inv = self._today_inventory(obj)
+        return inv.blocked_rooms if inv else 0
+
+    def get_available_today(self, obj):
+        if not obj.is_active:
+            return 0
+        inv = self._today_inventory(obj)
+        return inv.available_rooms if inv else obj.total_rooms
+
+    def get_min_allowed_inventory(self, obj):
+        future_invs = RoomInventory.objects.filter(room_type=obj, date__gte=date.today())
+        if not future_invs.exists():
+            return 0
+        return max((inv.booked_rooms + inv.blocked_rooms) for inv in future_invs)
+
+
+class HotelSerializer(serializers.ModelSerializer):
+    amenities = JSONListField(required=False, default=list)
+    cover_image_url = serializers.SerializerMethodField()
+    gallery = HotelImageSerializer(many=True, read_only=True)
+    room_types = RoomTypeSerializer(many=True, read_only=True)
+    custom_amenities = CustomAmenitySerializer(many=True, read_only=True)
+
+    manager_id = serializers.PrimaryKeyRelatedField(
+        queryset=CustomUser.objects.filter(role='HOTEL_STAFF'),
+        source='manager',
+        allow_null=True,
+        required=False,
+    )
+    manager_name = serializers.SerializerMethodField()
+    manager_email = serializers.SerializerMethodField()
+
+    total_room_types = serializers.SerializerMethodField()
+    total_physical_rooms = serializers.SerializerMethodField()
+    available_today = serializers.SerializerMethodField()
+    booked_today = serializers.SerializerMethodField()
+    blocked_today = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Hotel
+        fields = [
+            'id',
+            'name',
+            'slug',
+            'tagline',
+            'description',
+            'location',
+            'address',
+            'city',
+            'state',
+            'pincode',
+            'map_coordinates',
+            'contact_email',
+            'contact_phone',
+            'star_rating',
+            'check_in_time',
+            'check_out_time',
+            'amenities',
+            'cover_image',
+            'cover_image_url',
+            'manager_id',
+            'manager_name',
+            'manager_email',
+            'is_active',
+            'total_room_types',
+            'total_physical_rooms',
+            'available_today',
+            'booked_today',
+            'blocked_today',
+            'gallery',
+            'room_types',
+            'custom_amenities',
+            'created_at',
+        ]
+        read_only_fields = ['slug', 'created_at']
+        extra_kwargs = {'cover_image': {'write_only': True, 'required': False}}
+
+    def get_cover_image_url(self, obj):
+        request = self.context.get('request')
+        if obj.cover_image:
+            return request.build_absolute_uri(obj.cover_image.url) if request else obj.cover_image.url
+        return None
+
+    def get_manager_name(self, obj):
+        if not obj.manager:
+            return ""
+        return f"{obj.manager.first_name or ''} {obj.manager.last_name or ''}".strip() or obj.manager.email
+
+    def get_manager_email(self, obj):
+        return obj.manager.email if obj.manager else ""
+
+    def get_total_room_types(self, obj):
+        return obj.room_types.filter(is_active=True).count()
+
+    def get_total_physical_rooms(self, obj):
+        return sum(rt.total_rooms for rt in obj.room_types.filter(is_active=True))
+
+    def get_booked_today(self, obj):
+        return sum(inv.booked_rooms for inv in RoomInventory.objects.filter(hotel=obj, date=date.today()))
+
+    def get_blocked_today(self, obj):
+        return sum(inv.blocked_rooms for inv in RoomInventory.objects.filter(hotel=obj, date=date.today()))
+
+    def get_available_today(self, obj):
+        active_rooms = obj.room_types.filter(is_active=True)
+        inv_map = {
+            inv.room_type_id: inv
+            for inv in RoomInventory.objects.filter(hotel=obj, date=date.today())
+        }
+        return sum(
+            inv_map[rt.id].available_rooms if rt.id in inv_map else rt.total_rooms
+            for rt in active_rooms
+        )
+
+    def _detach_previous_hotel(self, manager, current_instance=None):
+        if manager:
+            qs = Hotel.objects.filter(manager=manager)
+            if current_instance:
+                qs = qs.exclude(pk=current_instance.pk)
+            qs.update(manager=None)
+
+    def create(self, validated_data):
+        self._detach_previous_hotel(validated_data.get('manager'))
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        if 'manager' in validated_data:
+            self._detach_previous_hotel(validated_data.get('manager'), current_instance=instance)
+        return super().update(instance, validated_data)
+
+
+class InventoryAdjustmentLogSerializer(serializers.ModelSerializer):
+    reference_code = serializers.ReadOnlyField()
+    room_type_name = serializers.CharField(source='room_type.name', read_only=True)
+    change_delta = serializers.SerializerMethodField()
+    adjusted_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InventoryAdjustmentLog
+        fields = [
+            'id',
+            'reference_code',
+            'adjustment_type',
+            'room_type',
+            'room_type_name',
+            'date',
+            'end_date',
+            'previous_value',
+            'new_value',
+            'change_delta',
+            'reason',
+            'notes',
+            'adjusted_by_name',
+            'created_at',
+        ]
+
+    def get_change_delta(self, obj):
+        return obj.new_value - obj.previous_value
+
+    def get_adjusted_by_name(self, obj):
+        if not obj.adjusted_by:
+            return "System"
+        return f"{obj.adjusted_by.first_name} {obj.adjusted_by.last_name}".strip() or obj.adjusted_by.email

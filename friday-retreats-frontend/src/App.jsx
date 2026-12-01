@@ -24,14 +24,23 @@ import StaffDashboard from './pages/staff/StaffDashboard';
 import StaffProfile from './pages/staff/StaffProfile';
 
 import HotelLayout from './layouts/HotelLayout';
-import HotelDashboard from './pages/hotel/HotelDashboard';
-import HotelAccount from './pages/hotel/HotelAccount';
 
 import AdminSignOut from './pages/admin/AdminSignOut';
 import AdminProfile from './pages/admin/AdminProfile';
 
 import UserLayout from './layouts/UserLayout';
 import UserProfile from './pages/user/UserProfile';
+import AdminHotels from './pages/admin/AdminHotels';
+
+import HotelDashboard from './pages/hotel/HotelDashboard';
+import HotelBookings from './pages/hotel/HotelBookings';
+import HotelNewBooking from './pages/hotel/HotelNewBooking';
+import HotelRooms from './pages/hotel/HotelRooms';
+import HotelInventory from './pages/hotel/HotelInventory';
+import HotelAvailability from './pages/hotel/HotelAvailability';
+import HotelMyHotel from './pages/hotel/HotelMyHotel';
+import HotelAccount from './pages/hotel/HotelAccount';
+import HotelSettings from './pages/hotel/HotelSettings';
 
 function App() {
     return (
@@ -66,6 +75,7 @@ function App() {
                         <Route path="roles/:id/edit" element={<AdminRoleForm />} />
                         <Route path="profile" element={<AdminProfile />} />
                         <Route path="sign-out" element={<AdminSignOut />} />
+                        <Route path="hotels" element={<AdminHotels />} />
                     </Route>
                 </Route>
 
@@ -75,15 +85,22 @@ function App() {
                         <Route index element={<Navigate to="dashboard" replace />} />
                         <Route path="dashboard" element={<StaffDashboard />} />
                         <Route path="profile" element={<StaffProfile />} />
+                        <Route path="hotels" element={<AdminHotels />} />
                     </Route>
                 </Route>
 
                 {/* Hotel Staff Protected Routes */}
                 <Route element={<ProtectedRoute allowedRoles={['HOTEL_STAFF']} />}>
                     <Route path="/hotel" element={<HotelLayout />}>
-                        <Route index element={<Navigate to="dashboard" replace />} />
                         <Route path="dashboard" element={<HotelDashboard />} />
+                        <Route path="bookings" element={<HotelBookings />} />
+                        <Route path="bookings/new" element={<HotelNewBooking />} />
+                        <Route path="rooms" element={<HotelRooms />} />
+                        <Route path="inventory" element={<HotelInventory />} />
+                        <Route path="availability" element={<HotelAvailability />} />
+                        <Route path="my-hotel" element={<HotelMyHotel />} />
                         <Route path="account" element={<HotelAccount />} />
+                        <Route path="settings" element={<HotelSettings />} />
                     </Route>
                 </Route>
 
@@ -91,8 +108,8 @@ function App() {
                 <Route element={<ProtectedRoute allowedRoles={['USER']} />}>
                     <Route path="/home" element={<LandingPage />} />
                     <Route path="/account" element={<UserLayout />}>
-                        <Route index element={<Navigate to="profile" replace />} />
-                        <Route path="profile" element={<UserProfile />} />
+                    <Route index element={<Navigate to="profile" replace />} />
+                    <Route path="profile" element={<UserProfile />} />
                     </Route>
                 </Route>
 

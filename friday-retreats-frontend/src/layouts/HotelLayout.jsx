@@ -16,6 +16,7 @@ const HotelLayout = () => {
     const [loading, setLoading] = useState(true);
     const [permissions, setPermissions] = useState([]);
     const [permsLoaded, setPermsLoaded] = useState(false);
+    const [logoutModalOpen, setLogoutModalOpen] = useState(false);
 
     const [dashboardData, setDashboardData] = useState({
         manager_name: '',
@@ -27,6 +28,11 @@ const HotelLayout = () => {
             active_bookings: 0,
             blocked_rooms: 0,
         },
+        booking_breakdown: { FR_ONLINE: 0, WALK_IN: 0, PHONE: 0, OTHER: 0 },
+        upcoming_availability: [],
+        upcoming_checkins: [],
+        upcoming_checkouts: [],
+        alerts: [],
     });
 
     const fetchHotelOverview = useCallback(async () => {
@@ -74,12 +80,10 @@ const HotelLayout = () => {
         fetchHotelOverview();
     }, [fetchHotelOverview]);
 
-    // Sync role & permissions on initial load and every route change
     useEffect(() => {
         loadHotelProfile();
     }, [loadHotelProfile, location.pathname]);
 
-    // Re-sync automatically on tab focus and every 15 seconds while visible
     useEffect(() => {
         window.addEventListener('focus', loadHotelProfile);
         const intervalId = setInterval(() => {
@@ -94,7 +98,8 @@ const HotelLayout = () => {
         };
     }, [loadHotelProfile]);
 
-    const handleLogout = () => {
+    const confirmLogout = () => {
+        setLogoutModalOpen(false);
         dispatch(logout());
         navigate('/login', { replace: true });
     };
@@ -140,17 +145,15 @@ const HotelLayout = () => {
             {/* Dark Burgundy Left Sidebar */}
             <aside className="w-60 bg-[#4a0e10] text-white flex flex-col justify-between shrink-0">
                 <div>
-                    {/* Brand Header */}
                     <div className="px-5 pt-6 pb-4">
                         <h1 className="text-lg font-bold text-white tracking-tight leading-none">
                             Friday Retreats
                         </h1>
-                        <p className="text-[11px] text-white/60 mt-1">
+                        <p className="text-[11px] uppercase tracking-wider text-white/60 mt-1">
                             {roleDisplay || 'Staff Portal'}
                         </p>
                     </div>
 
-                    {/* + New Booking CTA */}
                     {canManageBookings && (
                         <div className="px-4 mb-5">
                             <button
@@ -164,7 +167,6 @@ const HotelLayout = () => {
                         </div>
                     )}
 
-                    {/* Primary Navigation */}
                     <nav className="space-y-0.5">
                         <NavLink to="/hotel/dashboard" className={navLinkClass}>
                             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -239,7 +241,7 @@ const HotelLayout = () => {
 
                     <button
                         type="button"
-                        onClick={handleLogout}
+                        onClick={() => setLogoutModalOpen(true)}
                         className="w-full flex items-center gap-3 px-4 py-2.5 text-[13px] font-medium text-white/75 hover:bg-white/10 hover:text-white transition cursor-pointer"
                     >
                         <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -252,14 +254,12 @@ const HotelLayout = () => {
 
             {/* Right Content Area */}
             <div className="flex-1 flex flex-col min-w-0">
-                {/* Top Header Bar */}
                 <header className="h-16 bg-[#fdfbf9] border-b border-[#ece3df] px-8 flex items-center justify-between gap-4">
                     <h2 className="text-lg font-bold text-[#5a1c1d] truncate">
                         {dashboardData.hotel_name}
                     </h2>
 
                     <div className="flex items-center gap-4">
-                        {/* Search Bar */}
                         <div className="relative hidden sm:block w-64">
                             <svg
                                 className="w-4 h-4 text-gray-400 absolute left-3 top-2.5"
@@ -274,34 +274,29 @@ const HotelLayout = () => {
                                 placeholder="Search bookings, guests..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && searchQuery.trim()) {
+                                        navigate('/hotel/bookings');
+                                    }
+                                }}
                                 className="w-full pl-9 pr-3.5 py-1.5 text-[12px] bg-[#f4efec] border border-[#e6dcd8] rounded-lg focus:outline-none focus:border-[#5a1c1d]"
                             />
                         </div>
 
-                        {/* Notification Bell */}
                         <button
                             type="button"
-                            title="Notifications"
+                            onClick={() => navigate('/hotel/dashboard')}
+                            title="Alerts & Notifications"
                             className="relative p-1.5 text-gray-600 hover:text-gray-900 cursor-pointer"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                             </svg>
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-500 absolute top-1.5 right-1.5" />
+                            {dashboardData.alerts?.length > 0 && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-red-500 absolute top-1.5 right-1.5" />
+                            )}
                         </button>
 
-                        {/* Help Icon */}
-                        <button
-                            type="button"
-                            title="Help"
-                            className="p-1.5 text-gray-600 hover:text-gray-900 cursor-pointer"
-                        >
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                        </button>
-
-                        {/* Profile Avatar */}
                         <button
                             type="button"
                             onClick={() => navigate('/hotel/account')}
@@ -321,7 +316,6 @@ const HotelLayout = () => {
                     </div>
                 </header>
 
-                {/* Active Page */}
                 <Outlet
                     context={{
                         dashboardData,
@@ -330,9 +324,45 @@ const HotelLayout = () => {
                         permissions,
                         hasPermission,
                         roleDisplay,
+                        searchQuery,
+                        setSearchQuery,
                     }}
                 />
             </div>
+
+            {/* Figma Logout Confirmation Modal */}
+            {logoutModalOpen && (
+                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                    <div className="bg-white border border-[#e8ded9] rounded-2xl max-w-sm w-full p-6 text-center shadow-xl space-y-4">
+                        <h3 className="text-lg font-bold text-[#4a1516]">Ready to leave?</h3>
+                        <p className="text-[13px] text-gray-600 leading-relaxed">
+                            Are you sure you want to log out of your Hotel Staff account? You will need to sign in again to access your hotel operations dashboard.
+                        </p>
+                        <div className="p-3 rounded-xl bg-[#faf7f5] border border-[#ece3df]">
+                            <p className="text-[13px] font-bold text-gray-900">{displayName}</p>
+                            <p className="text-[11px] text-gray-500">
+                                {roleDisplay || 'Hotel Staff'} • {dashboardData.hotel_name}
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-3 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setLogoutModalOpen(false)}
+                                className="flex-1 py-2.5 rounded-xl text-[13px] font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleLogout}
+                                className="flex-1 py-2.5 rounded-xl text-[13px] font-semibold bg-[#5a1c1d] hover:bg-[#421314] text-white cursor-pointer"
+                            >
+                                Logout
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

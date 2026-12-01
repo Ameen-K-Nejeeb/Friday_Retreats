@@ -31,6 +31,10 @@ from .serializers import (
 )
 
 
+from datetime import date
+from properties.models import RoomInventory
+
+
 # ==============================================================================
 # 1. AUTHENTICATION, REGISTRATION, OTP & GOOGLE OAUTH
 # ==============================================================================
@@ -1565,25 +1569,134 @@ class HotelDashboardOverviewView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        from datetime import date, timedelta
+        from bookings.models import HotelBooking
+        from properties.models import RoomInventory
+
+        today = date.today()
         manager_name = request.user.first_name or request.user.email.split('@')[0].capitalize()
         assigned_hotel = getattr(request.user, 'assigned_hotel', None)
         hotel_name = getattr(assigned_hotel, 'name', None) or "My Assigned Property"
+
+        available_rooms = 0
+        blocked_rooms = 0
+        total_physical = 0
+        todays_checkins = 0
+        todays_checkouts = 0
+        active_bookings = 0
+        breakdown = {"FR_ONLINE": 0, "WALK_IN": 0, "PHONE": 0, "OTHER": 0}
+        upcoming_availability = []
+        upcoming_checkins = []
+        upcoming_checkouts = []
+        alerts = []
+
+        if assigned_hotel:
+            active_rooms = list(assigned_hotel.room_types.filter(is_active=True))
+            total_physical = sum(rt.total_rooms for rt in active_rooms)
+
+            inv_today = {
+                inv.room_type_id: inv
+                for inv in RoomInventory.objects.filter(hotel=assigned_hotel, date=today)
+            }
+            for rt in active_rooms:
+                inv = inv_today.get(rt.id)
+                if inv:
+                    available_rooms += inv.available_rooms
+                    blocked_rooms += inv.blocked_rooms
+                else:
+                    available_rooms += rt.total_rooms
+
+            hotel_bookings = HotelBooking.objects.filter(hotel=assigned_hotel).exclude(status='CANCELLED')
+            active_qs = hotel_bookings.filter(status__in=['CONFIRMED', 'CHECKED_IN'])
+            active_bookings = active_qs.count()
+            todays_checkins = hotel_bookings.filter(check_in=today).count()
+            todays_checkouts = hotel_bookings.filter(check_out=today).count()
+
+            for b in active_qs:
+                breakdown[b.source] = breakdown.get(b.source, 0) + 1
+
+            for b in hotel_bookings.filter(check_in__gte=today).order_by('check_in')[:5]:
+                upcoming_checkins.append({
+                    "id": b.id,
+                    "booking_code": b.booking_code,
+                    "guest_name": b.guest_name,
+                    "room_type": b.room_type.name,
+                    "num_rooms": b.num_rooms,
+                    "date": b.check_in.strftime("%Y-%m-%d"),
+                    "source": b.get_source_display(),
+                })
+
+            for b in hotel_bookings.filter(check_out__gte=today).order_by('check_out')[:5]:
+                upcoming_checkouts.append({
+                    "id": b.id,
+                    "booking_code": b.booking_code,
+                    "guest_name": b.guest_name,
+                    "room_type": b.room_type.name,
+                    "num_rooms": b.num_rooms,
+                    "date": b.check_out.strftime("%Y-%m-%d"),
+                    "source": b.get_source_display(),
+                })
+
+            # 7-day Upcoming Availability
+            week_dates = [today + timedelta(days=i) for i in range(7)]
+            week_invs = {
+                (inv.room_type_id, inv.date): inv
+                for inv in RoomInventory.objects.filter(hotel=assigned_hotel, date__range=(today, week_dates[-1]))
+            }
+            for d in week_dates:
+                day_avail = 0
+                day_booked = 0
+                day_blocked = 0
+                for rt in active_rooms:
+                    inv = week_invs.get((rt.id, d))
+                    if inv:
+                        day_avail += inv.available_rooms
+                        day_booked += inv.booked_rooms
+                        day_blocked += inv.blocked_rooms
+                    else:
+                        day_avail += rt.total_rooms
+                occ_pct = round(((day_booked + day_blocked) / total_physical) * 100) if total_physical else 0
+                upcoming_availability.append({
+                    "date": d.strftime("%Y-%m-%d"),
+                    "available": day_avail,
+                    "booked": day_booked,
+                    "blocked": day_blocked,
+                    "total": total_physical,
+                    "occupancy_pct": occ_pct,
+                })
+
+            if total_physical > 0 and (available_rooms / total_physical) < 0.10:
+                alerts.append({
+                    "type": "LOW_AVAILABILITY",
+                    "title": "Low Room Availability",
+                    "subtitle": f"Only {available_rooms} of {total_physical} rooms open today (<10% threshold).",
+                })
+            if blocked_rooms > 0:
+                alerts.append({
+                    "type": "BLOCKED_ROOMS",
+                    "title": "Active Room Blocks",
+                    "subtitle": f"{blocked_rooms} room(s) currently held under maintenance or manual block.",
+                })
 
         return Response(
             {
                 "manager_name": manager_name,
                 "hotel_name": hotel_name,
                 "kpis": {
-                    "available_rooms": 0,
-                    "todays_checkins": 0,
-                    "todays_checkouts": 0,
-                    "active_bookings": 0,
-                    "blocked_rooms": 0,
+                    "available_rooms": available_rooms,
+                    "todays_checkins": todays_checkins,
+                    "todays_checkouts": todays_checkouts,
+                    "active_bookings": active_bookings,
+                    "blocked_rooms": blocked_rooms,
                 },
+                "booking_breakdown": breakdown,
+                "upcoming_availability": upcoming_availability,
+                "upcoming_checkins": upcoming_checkins,
+                "upcoming_checkouts": upcoming_checkouts,
+                "alerts": alerts,
             },
             status=status.HTTP_200_OK,
         )
-
 
 class HotelInventoryView(APIView):
     permission_classes = [IsHotelStaffUser]

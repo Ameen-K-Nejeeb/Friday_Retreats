@@ -87,7 +87,6 @@ const StaffLayout = () => {
     const canViewPackages = hasModuleKeyword(['package']);
     const canViewHotels = hasModuleKeyword(['hotel', 'room', 'inventory']);
     const canViewBookings = hasModuleKeyword(['booking']);
-    const canViewCustomers = hasModuleKeyword(['customer', 'guest', 'user']);
     const canViewFinance = hasModuleKeyword([
         'billing.invoices',
         'billing.refunds',
@@ -152,7 +151,7 @@ const StaffLayout = () => {
                         </span>
                     </div>
 
-                    {/* Primary Navigation (Filtered by Assigned Role Permissions) */}
+                    {/* Primary Navigation */}
                     <nav className="space-y-1">
                         <NavLink to="/staff/dashboard" className={navLinkClass}>
                             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -179,23 +178,13 @@ const StaffLayout = () => {
                             </NavLink>
                         )}
 
-                        {canViewBookings && (
-                            <NavLink to="/staff/bookings" className={navLinkClass}>
-                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                                </svg>
-                                <span>Bookings</span>
-                            </NavLink>
-                        )}
-
-                        {canViewCustomers && (
-                            <NavLink to="/staff/customers" className={navLinkClass}>
-                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-                                </svg>
-                                <span>Customers</span>
-                            </NavLink>
-                        )}
+                        {/* Bookings (Placed after Hotels & Rooms) */}
+                        <NavLink to="/staff/bookings" className={navLinkClass}>
+                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                            <span>Bookings</span>
+                        </NavLink>
 
                         {canViewFinance && (
                             <NavLink to="/staff/finance" className={navLinkClass}>
@@ -206,14 +195,13 @@ const StaffLayout = () => {
                             </NavLink>
                         )}
 
-                        {canViewSupport && (
-                            <NavLink to="/staff/support" className={navLinkClass}>
-                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z" />
-                                </svg>
-                                <span>Support</span>
-                            </NavLink>
-                        )}
+                        {/* Support (Placed after Finance & Refunds) */}
+                        <NavLink to="/staff/support" className={navLinkClass}>
+                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z" />
+                            </svg>
+                            <span>Support</span>
+                        </NavLink>
 
                         {canViewReports && (
                             <NavLink to="/staff/reports" className={navLinkClass}>
@@ -279,7 +267,6 @@ const StaffLayout = () => {
                         canViewPackages,
                         canViewHotels,
                         canViewBookings,
-                        canViewCustomers,
                         canViewFinance,
                         canViewSupport,
                         canViewReports,
@@ -287,7 +274,6 @@ const StaffLayout = () => {
                 />
             </div>
         </div>
-        
     );
 };
 
