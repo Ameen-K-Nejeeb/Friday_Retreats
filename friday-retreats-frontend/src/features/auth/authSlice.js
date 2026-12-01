@@ -128,7 +128,7 @@ const authSlice = createSlice({
     initialState,
     reducers: {
         updateProfileState: (state, action) => {
-            const { fullName, email, avatarUrl, roleDisplay } = action.payload;
+            const { fullName, email, avatarUrl, roleDisplay, phoneNumber, role, permissions } = action.payload;
             if (fullName !== undefined) {
                 state.fullName = fullName;
                 localStorage.setItem('fullName', fullName);
@@ -138,15 +138,26 @@ const authSlice = createSlice({
             }
             if (avatarUrl !== undefined) {
                 state.avatarUrl = avatarUrl;
-                if (avatarUrl) {
-                    localStorage.setItem('avatarUrl', avatarUrl);
-                } else {
-                    localStorage.removeItem('avatarUrl');
-                }
+                if (avatarUrl) localStorage.setItem('avatarUrl', avatarUrl);
+                else localStorage.removeItem('avatarUrl');
             }
             if (roleDisplay !== undefined) {
                 state.roleDisplay = roleDisplay;
                 localStorage.setItem('roleDisplay', roleDisplay);
+            }
+            if (role !== undefined && role !== null) {
+                state.role = role;
+            }
+            if (permissions !== undefined) {
+                state.permissions = permissions;
+            }
+            if (phoneNumber !== undefined) {
+                state.phoneNumber = phoneNumber;
+                localStorage.setItem('phoneNumber', phoneNumber);
+                if (phoneNumber) {
+                    state.requiresPhoneVerification = false;
+                    localStorage.setItem('requiresPhoneVerification', 'false');
+                }
             }
         },
         logout: (state) => {

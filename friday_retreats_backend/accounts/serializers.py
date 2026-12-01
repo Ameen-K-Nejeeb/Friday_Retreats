@@ -7,6 +7,8 @@ import re
 from rest_framework import serializers
 from .models import Permission, StaffRole
 
+from rest_framework.permissions import BasePermission
+
 
 NAME_PATTERN = re.compile(r"^[A-Za-z\s.'-]+$")
 INDIAN_PHONE_PATTERN = re.compile(r"^(?:\+91|91|0)?[6-9]\d{9}$")
@@ -171,3 +173,29 @@ class StaffRoleSerializer(serializers.ModelSerializer):
             return 'System'
         name = f"{obj.created_by.first_name} {obj.created_by.last_name}".strip()
         return name or obj.created_by.email
+
+
+
+class HasStaffPermission(BasePermission):
+    """
+    Checks that the authenticated user is an active ADMIN or has the
+    required permission code on their assigned StaffRole.
+    Usage on a view: required_permission = 'billing.refunds.process'
+    """
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+
+        if user.role == 'ADMIN' or user.is_superuser:
+            return True
+
+        required_code = getattr(view, 'required_permission', None)
+        if not required_code:
+            return user.role == 'STAFF'
+
+        if user.role != 'STAFF' or not getattr(user, 'assigned_role', None):
+            return False
+
+        return user.assigned_role.permissions.filter(code=required_code).exists()

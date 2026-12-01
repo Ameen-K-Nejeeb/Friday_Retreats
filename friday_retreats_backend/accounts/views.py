@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+
 from .models import CustomUser, OTPRecord, Permission, StaffRole
 from .permissions import IsAdminUser, IsHotelStaffUser
 from .serializers import (
@@ -862,7 +863,7 @@ class SendPhoneOTPView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        otp_code = PhoneOTPRecord.generate_otp(phone)
+        otp_code = OTPRecord.generate_otp(phone)
         print(f"\n[FRIDAY RETREATS SMS OTP] Phone: {phone} | OTP: {otp_code}\n")
 
         payload = {
@@ -895,7 +896,7 @@ class VerifyPhoneOTPView(APIView):
             )
 
         record = (
-            PhoneOTPRecord.objects.filter(phone_number=phone, is_verified=False)
+            OTPRecord.objects.filter(phone_number=phone, is_verified=False)
             .order_by('-created_at')
             .first()
         )
@@ -1371,6 +1372,16 @@ class StaffProfileView(APIView):
             if getattr(user, 'avatar', None)
             else None
         )
+
+        if user.role == 'ADMIN' or user.is_superuser:
+            permission_codes = list(Permission.objects.values_list('code', flat=True))
+        elif getattr(user, 'assigned_role', None) and user.assigned_role.is_active:
+            permission_codes = list(
+                user.assigned_role.permissions.values_list('code', flat=True)
+            )
+        else:
+            permission_codes = []
+
         return {
             "id": user.id,
             "full_name": full_name,
@@ -1379,12 +1390,17 @@ class StaffProfileView(APIView):
             "email": user.email,
             "phone_number": user.phone_number or "",
             "role_display": role_label,
+            "permissions": permission_codes,
             "avatar_url": avatar_url,
             "two_factor_enabled": user.two_factor_enabled,
             "email_notifications": user.email_notifications,
             "push_notifications": user.push_notifications,
             "sms_alerts": user.sms_alerts,
             "date_joined": user.date_joined,
+
+            "role": user.role,
+            "role_display": role_label,
+            "permissions": permission_codes,    
         }
 
     def get(self, request):
@@ -1471,7 +1487,6 @@ class StaffProfileView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-
 
 class StaffChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
@@ -1603,6 +1618,15 @@ class HotelProfileView(APIView):
             else None
         )
 
+        if user.role == 'ADMIN' or user.is_superuser:
+            permission_codes = list(Permission.objects.values_list('code', flat=True))
+        elif getattr(user, 'assigned_role', None) and user.assigned_role.is_active:
+            permission_codes = list(
+                user.assigned_role.permissions.values_list('code', flat=True)
+            )
+        else:
+            permission_codes = []
+
         return {
             "id": user.id,
             "employee_id": f"HS-{1000 + user.id}",
@@ -1613,7 +1637,9 @@ class HotelProfileView(APIView):
             "phone_number": user.phone_number or "",
             "assigned_hotel": hotel_name,
             "department": "Hotel Operations",
+            "role": user.role,
             "role_display": role_label,
+            "permissions": permission_codes,
             "is_active": user.is_active,
             "avatar_url": avatar_url,
         }
@@ -1684,7 +1710,6 @@ class HotelProfileView(APIView):
             else:
                 user.phone_number = ""
 
-        # Avatar upload or removal
         remove_avatar = str(data.get('remove_avatar', '')).lower() in ['true', '1', 'yes']
         if remove_avatar and getattr(user, 'avatar', None):
             user.avatar.delete(save=False)

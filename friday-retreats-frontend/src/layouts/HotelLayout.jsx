@@ -1,16 +1,22 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { logout } from '../features/auth/authSlice';
+import { logout, updateProfileState } from '../features/auth/authSlice';
 
 const HotelLayout = () => {
     const navigate = useNavigate();
+    const location = useLocation();
     const dispatch = useDispatch();
-    const { token, email } = useSelector((state) => state.auth);
+    const { token, role, email, fullName, avatarUrl, roleDisplay } = useSelector(
+        (state) => state.auth
+    );
 
     const [searchQuery, setSearchQuery] = useState('');
     const [loading, setLoading] = useState(true);
+    const [permissions, setPermissions] = useState([]);
+    const [permsLoaded, setPermsLoaded] = useState(false);
+
     const [dashboardData, setDashboardData] = useState({
         manager_name: '',
         hotel_name: 'My Assigned Property',
@@ -24,6 +30,7 @@ const HotelLayout = () => {
     });
 
     const fetchHotelOverview = useCallback(async () => {
+        if (!token) return;
         setLoading(true);
         try {
             const res = await axios.get(
@@ -38,14 +45,85 @@ const HotelLayout = () => {
         }
     }, [token]);
 
+    const loadHotelProfile = useCallback(async () => {
+        if (!token) return;
+        try {
+            const res = await axios.get(
+                'http://127.0.0.1:8000/api/accounts/hotel/profile/',
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
+            setPermissions(res.data.permissions || []);
+            dispatch(
+                updateProfileState({
+                    fullName: res.data.full_name,
+                    email: res.data.email,
+                    avatarUrl: res.data.avatar_url,
+                    roleDisplay: res.data.role_display,
+                    role: res.data.role,
+                    permissions: res.data.permissions || [],
+                })
+            );
+        } catch (err) {
+            console.error('Failed to sync hotel staff profile:', err);
+        } finally {
+            setPermsLoaded(true);
+        }
+    }, [token, dispatch]);
+
     useEffect(() => {
         fetchHotelOverview();
     }, [fetchHotelOverview]);
 
+    // Sync role & permissions on initial load and every route change
+    useEffect(() => {
+        loadHotelProfile();
+    }, [loadHotelProfile, location.pathname]);
+
+    // Re-sync automatically on tab focus and every 15 seconds while visible
+    useEffect(() => {
+        window.addEventListener('focus', loadHotelProfile);
+        const intervalId = setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                loadHotelProfile();
+            }
+        }, 15000);
+
+        return () => {
+            window.removeEventListener('focus', loadHotelProfile);
+            clearInterval(intervalId);
+        };
+    }, [loadHotelProfile]);
+
     const handleLogout = () => {
         dispatch(logout());
-        navigate('/login');
+        navigate('/login', { replace: true });
     };
+
+    const isSuperAccess = role === 'ADMIN';
+    const isDefaultHotelStaffWithoutCustomRole =
+        permsLoaded &&
+        permissions.length === 0 &&
+        (!roleDisplay || roleDisplay === 'Hotel Staff' || roleDisplay === 'Administrator');
+
+    const normalizedPerms = permissions.map((code) => String(code).toLowerCase());
+
+    const hasPermission = (code) => {
+        if (isSuperAccess || isDefaultHotelStaffWithoutCustomRole) return true;
+        return normalizedPerms.includes(String(code).toLowerCase());
+    };
+
+    const hasModuleKeyword = (keywords) => {
+        if (isSuperAccess || isDefaultHotelStaffWithoutCustomRole) return true;
+        return normalizedPerms.some((code) =>
+            keywords.some((kw) => code.includes(kw))
+        );
+    };
+
+    const canManageBookings = hasModuleKeyword(['booking', 'checkin', 'checkout']);
+    const canManageRooms = hasModuleKeyword(['room', 'hotel']);
+    const canManageInventory = hasModuleKeyword(['inventory', 'block', 'room']);
+    const canManageAvailability = hasModuleKeyword(['availability', 'inventory', 'room']);
+    const canManageHotelProfile = hasModuleKeyword(['hotel', 'property']);
 
     const navLinkClass = ({ isActive }) =>
         `flex items-center gap-3 px-4 py-2.5 text-[13px] font-medium transition relative ${
@@ -54,7 +132,8 @@ const HotelLayout = () => {
                 : 'text-white/75 hover:bg-white/10 hover:text-white'
         }`;
 
-    const initials = (email?.[0] || 'H').toUpperCase();
+    const displayName = fullName || (email ? email.split('@')[0] : 'Hotel Staff');
+    const initials = (displayName?.[0] || 'H').toUpperCase();
 
     return (
         <div className="min-h-screen flex bg-[#faf7f5] text-gray-900">
@@ -66,20 +145,24 @@ const HotelLayout = () => {
                         <h1 className="text-lg font-bold text-white tracking-tight leading-none">
                             Friday Retreats
                         </h1>
-                        <p className="text-[11px] text-white/60 mt-1">Staff Portal</p>
+                        <p className="text-[11px] text-white/60 mt-1">
+                            {roleDisplay || 'Staff Portal'}
+                        </p>
                     </div>
 
                     {/* + New Booking CTA */}
-                    <div className="px-4 mb-5">
-                        <button
-                            type="button"
-                            onClick={() => navigate('/hotel/bookings/new')}
-                            className="w-full py-2.5 px-4 bg-[#a84440] hover:bg-[#943834] text-white text-[12px] font-semibold rounded-lg flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
-                        >
-                            <span className="text-base leading-none">+</span>
-                            <span>New Booking</span>
-                        </button>
-                    </div>
+                    {canManageBookings && (
+                        <div className="px-4 mb-5">
+                            <button
+                                type="button"
+                                onClick={() => navigate('/hotel/bookings/new')}
+                                className="w-full py-2.5 px-4 bg-[#a84440] hover:bg-[#943834] text-white text-[12px] font-semibold rounded-lg flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
+                            >
+                                <span className="text-base leading-none">+</span>
+                                <span>New Booking</span>
+                            </button>
+                        </div>
+                    )}
 
                     {/* Primary Navigation */}
                     <nav className="space-y-0.5">
@@ -90,40 +173,50 @@ const HotelLayout = () => {
                             <span>Dashboard</span>
                         </NavLink>
 
-                        <NavLink to="/hotel/bookings" className={navLinkClass}>
-                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                            </svg>
-                            <span>Bookings</span>
-                        </NavLink>
+                        {canManageBookings && (
+                            <NavLink to="/hotel/bookings" className={navLinkClass}>
+                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                </svg>
+                                <span>Bookings</span>
+                            </NavLink>
+                        )}
 
-                        <NavLink to="/hotel/rooms" className={navLinkClass}>
-                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                            </svg>
-                            <span>Rooms</span>
-                        </NavLink>
+                        {canManageRooms && (
+                            <NavLink to="/hotel/rooms" className={navLinkClass}>
+                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                                </svg>
+                                <span>Rooms</span>
+                            </NavLink>
+                        )}
 
-                        <NavLink to="/hotel/inventory" className={navLinkClass}>
-                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                            </svg>
-                            <span>Inventory</span>
-                        </NavLink>
+                        {canManageInventory && (
+                            <NavLink to="/hotel/inventory" className={navLinkClass}>
+                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                                </svg>
+                                <span>Inventory</span>
+                            </NavLink>
+                        )}
 
-                        <NavLink to="/hotel/availability" className={navLinkClass}>
-                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                            </svg>
-                            <span>Availability</span>
-                        </NavLink>
+                        {canManageAvailability && (
+                            <NavLink to="/hotel/availability" className={navLinkClass}>
+                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                                </svg>
+                                <span>Availability</span>
+                            </NavLink>
+                        )}
 
-                        <NavLink to="/hotel/my-hotel" className={navLinkClass}>
-                            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                            </svg>
-                            <span>My Hotel</span>
-                        </NavLink>
+                        {canManageHotelProfile && (
+                            <NavLink to="/hotel/my-hotel" className={navLinkClass}>
+                                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                                </svg>
+                                <span>My Hotel</span>
+                            </NavLink>
+                        )}
 
                         <NavLink to="/hotel/account" className={navLinkClass}>
                             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -209,17 +302,36 @@ const HotelLayout = () => {
                         </button>
 
                         {/* Profile Avatar */}
-                        <div
-                            title={email}
-                            className="w-8 h-8 rounded-full bg-[#4a0e10] text-white text-xs font-bold flex items-center justify-center shrink-0"
+                        <button
+                            type="button"
+                            onClick={() => navigate('/hotel/account')}
+                            title={displayName}
+                            className="w-8 h-8 rounded-full overflow-hidden bg-[#4a0e10] text-white text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer"
                         >
-                            {initials}
-                        </div>
+                            {avatarUrl ? (
+                                <img
+                                    src={avatarUrl}
+                                    alt={displayName}
+                                    className="w-full h-full object-cover"
+                                />
+                            ) : (
+                                initials
+                            )}
+                        </button>
                     </div>
                 </header>
 
                 {/* Active Page */}
-                <Outlet context={{ dashboardData, loading, refreshDashboard: fetchHotelOverview }} />
+                <Outlet
+                    context={{
+                        dashboardData,
+                        loading,
+                        refreshDashboard: fetchHotelOverview,
+                        permissions,
+                        hasPermission,
+                        roleDisplay,
+                    }}
+                />
             </div>
         </div>
     );
