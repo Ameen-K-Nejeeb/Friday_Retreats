@@ -96,6 +96,25 @@ const LandingPage = () => {
                                         Dashboard
                                     </Link>
                                 )}
+                                <Link
+                                    to={role === 'ADMIN' ? '/admin/profile' : '/account'}
+                                    className="inline-flex items-center gap-1.5 text-[13px] font-medium text-gray-700 hover:text-[#5a1c1d] transition"
+                                >
+                                    <svg
+                                        className="w-4 h-4"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        viewBox="0 0 24 24"
+                                    >
+                                        <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            strokeWidth="1.8"
+                                            d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                                        />
+                                    </svg>
+                                    <span>Account</span>
+                                </Link>
                                 <button
                                     onClick={handleLogout}
                                     className="px-5 py-2 text-[13px] font-medium text-white bg-[#5a1c1d] hover:bg-[#451415] rounded transition cursor-pointer"
@@ -105,6 +124,25 @@ const LandingPage = () => {
                             </>
                         ) : (
                             <>
+                                <Link
+                                    to="/account"
+                                    className="inline-flex items-center gap-1.5 text-[13px] font-medium text-gray-700 hover:text-[#5a1c1d] transition"
+                                >
+                                    <svg
+                                        className="w-4 h-4"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        viewBox="0 0 24 24"
+                                    >
+                                        <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            strokeWidth="1.8"
+                                            d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                                        />
+                                    </svg>
+                                    <span>Account</span>
+                                </Link>
                                 <Link
                                     to="/login"
                                     className="text-[13px] font-medium text-gray-700 hover:text-[#5a1c1d] transition"

@@ -5,30 +5,61 @@ import { jwtDecode } from 'jwt-decode';
 const LOGIN_URL = 'http://127.0.0.1:8000/api/accounts/login/';
 const GOOGLE_AUTH_URL = 'http://127.0.0.1:8000/api/accounts/google-auth/';
 
-// Safely restore session on page refresh
 const getInitialAuthState = () => {
     const token = localStorage.getItem('token');
     if (!token) {
-        return { token: null, role: null, email: null, frCoins: 0 };
+        return {
+            token: null,
+            role: null,
+            email: null,
+            frCoins: 0,
+            fullName: '',
+            avatarUrl: null,
+            roleDisplay: 'Administrator',
+        };
     }
     try {
         const decoded = jwtDecode(token);
-        // Check if token is expired
         if (decoded.exp && decoded.exp * 1000 < Date.now()) {
             localStorage.removeItem('token');
             localStorage.removeItem('refresh');
-            return { token: null, role: null, email: null, frCoins: 0 };
+            localStorage.removeItem('fullName');
+            localStorage.removeItem('avatarUrl');
+            localStorage.removeItem('roleDisplay');
+            return {
+                token: null,
+                role: null,
+                email: null,
+                frCoins: 0,
+                fullName: '',
+                avatarUrl: null,
+                roleDisplay: 'Administrator',
+            };
         }
         return {
             token,
             role: decoded.role || null,
             email: decoded.email || null,
             frCoins: decoded.fr_coins_balance || 0,
+            fullName: localStorage.getItem('fullName') || '',
+            avatarUrl: localStorage.getItem('avatarUrl') || null,
+            roleDisplay: localStorage.getItem('roleDisplay') || 'Administrator',
         };
     } catch {
         localStorage.removeItem('token');
         localStorage.removeItem('refresh');
-        return { token: null, role: null, email: null, frCoins: 0 };
+        localStorage.removeItem('fullName');
+        localStorage.removeItem('avatarUrl');
+        localStorage.removeItem('roleDisplay');
+        return {
+            token: null,
+            role: null,
+            email: null,
+            frCoins: 0,
+            fullName: '',
+            avatarUrl: null,
+            roleDisplay: 'Administrator',
+        };
     }
 };
 
@@ -96,14 +127,42 @@ const authSlice = createSlice({
     name: 'auth',
     initialState,
     reducers: {
+        updateProfileState: (state, action) => {
+            const { fullName, email, avatarUrl, roleDisplay } = action.payload;
+            if (fullName !== undefined) {
+                state.fullName = fullName;
+                localStorage.setItem('fullName', fullName);
+            }
+            if (email !== undefined) {
+                state.email = email;
+            }
+            if (avatarUrl !== undefined) {
+                state.avatarUrl = avatarUrl;
+                if (avatarUrl) {
+                    localStorage.setItem('avatarUrl', avatarUrl);
+                } else {
+                    localStorage.removeItem('avatarUrl');
+                }
+            }
+            if (roleDisplay !== undefined) {
+                state.roleDisplay = roleDisplay;
+                localStorage.setItem('roleDisplay', roleDisplay);
+            }
+        },
         logout: (state) => {
             state.token = null;
             state.role = null;
             state.email = null;
             state.frCoins = 0;
+            state.fullName = '';
+            state.avatarUrl = null;
+            state.roleDisplay = 'Administrator';
             state.error = null;
             localStorage.removeItem('token');
             localStorage.removeItem('refresh');
+            localStorage.removeItem('fullName');
+            localStorage.removeItem('avatarUrl');
+            localStorage.removeItem('roleDisplay');
         },
         clearError: (state) => {
             state.error = null;
@@ -111,7 +170,6 @@ const authSlice = createSlice({
     },
     extraReducers: (builder) => {
         builder
-            // Standard Email/Password Login
             .addCase(loginUser.pending, (state) => {
                 state.loading = true;
                 state.error = null;
@@ -127,7 +185,6 @@ const authSlice = createSlice({
                 state.loading = false;
                 state.error = action.payload;
             })
-            // Google OAuth Login
             .addCase(googleLoginUser.pending, (state) => {
                 state.loading = true;
                 state.error = null;
@@ -146,5 +203,5 @@ const authSlice = createSlice({
     },
 });
 
-export const { logout, clearError } = authSlice.actions;
+export const { updateProfileState, logout, clearError } = authSlice.actions;
 export default authSlice.reducer;

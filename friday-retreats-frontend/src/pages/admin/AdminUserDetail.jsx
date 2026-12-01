@@ -11,6 +11,7 @@ const AdminUserDetail = () => {
 
     const [user, setUser] = useState(location.state?.user || null);
     const [loading, setLoading] = useState(!location.state?.user);
+    const [fetchingDetails, setFetchingDetails] = useState(true);
     const [togglingStatus, setTogglingStatus] = useState(false);
 
     // Role-specific activity tab state
@@ -25,6 +26,10 @@ const AdminUserDetail = () => {
         first_name: '',
         last_name: '',
         phone_number: '',
+        date_of_birth: '',
+        gender: '',
+        nationality: '',
+        primary_address: '',
         role: 'USER',
         fr_coins_balance: 0,
         is_active: true,
@@ -32,16 +37,21 @@ const AdminUserDetail = () => {
 
     useEffect(() => {
         const fetchUser = async () => {
+            setFetchingDetails(true);
             try {
                 const res = await axios.get(
                     `http://127.0.0.1:8000/api/accounts/admin/users/${id}/`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
-                setUser(res.data);
+                setUser((prev) => ({
+                    ...(prev || {}),
+                    ...res.data,
+                }));
             } catch (err) {
                 console.error('Failed to fetch user detail:', err);
             } finally {
                 setLoading(false);
+                setFetchingDetails(false);
             }
         };
         fetchUser();
@@ -64,6 +74,17 @@ const AdminUserDetail = () => {
         });
     };
 
+    const formatDateOfBirth = (dobStr) => {
+        if (!dobStr) return 'Not provided';
+        const parsed = new Date(`${dobStr}T00:00:00`);
+        if (Number.isNaN(parsed.getTime())) return dobStr;
+        return parsed.toLocaleDateString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+        });
+    };
+
     const openEditModal = () => {
         if (!user) return;
         setError(null);
@@ -71,6 +92,10 @@ const AdminUserDetail = () => {
             first_name: user.first_name || '',
             last_name: user.last_name || '',
             phone_number: user.phone_number || '',
+            date_of_birth: user.date_of_birth || '',
+            gender: user.gender || '',
+            nationality: user.nationality || '',
+            primary_address: user.primary_address || '',
             role: user.role || 'USER',
             fr_coins_balance: user.fr_coins_balance ?? 0,
             is_active: user.is_active ?? true,
@@ -94,7 +119,10 @@ const AdminUserDetail = () => {
                 payload,
                 { headers: { Authorization: `Bearer ${token}` } }
             );
-            setUser(res.data);
+            setUser((prev) => ({
+                ...(prev || {}),
+                ...res.data,
+            }));
             setIsEditing(false);
         } catch (err) {
             setError(err.response?.data?.error || 'Failed to update account.');
@@ -274,7 +302,7 @@ const AdminUserDetail = () => {
                                 className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition cursor-pointer"
                             >
                                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M19 7l-.867 12.142A22 2 0 0116.138 21H7.862a22 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                 </svg>
                                 Delete Account
                             </button>
@@ -299,11 +327,19 @@ const AdminUserDetail = () => {
                     <div className="space-y-6">
                         <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs">
                             <div className="flex items-center gap-4 mb-6">
-                                <div className="w-14 h-14 rounded-full bg-[#f47c75] text-[#4a1516] font-bold text-xl flex items-center justify-center shrink-0">
-                                    {initials}
+                                <div className="w-14 h-14 rounded-full overflow-hidden bg-[#f47c75] text-[#4a1516] font-bold text-xl flex items-center justify-center shrink-0 border border-gray-200">
+                                    {user.avatar_url ? (
+                                        <img
+                                            src={user.avatar_url}
+                                            alt={fullName}
+                                            className="w-full h-full object-cover"
+                                        />
+                                    ) : (
+                                        initials
+                                    )}
                                 </div>
-                                <div>
-                                    <h3 className="text-base font-bold text-gray-900">{fullName}</h3>
+                                <div className="min-w-0">
+                                    <h3 className="text-base font-bold text-gray-900 truncate">{fullName}</h3>
                                     <span className="inline-block mt-1 px-2.5 py-0.5 text-[10px] font-semibold bg-[#f4e6e6] text-[#5a1c1d] rounded-full">
                                         {roleLabel} &bull;{' '}
                                         {user.is_invite_pending
@@ -316,13 +352,37 @@ const AdminUserDetail = () => {
                             </div>
 
                             <div className="space-y-3 text-[12px] text-gray-600 pb-6 border-b border-gray-100">
-                                <p className="truncate">{user.email}</p>
-                                <p>{user.phone_number || 'No phone number added'}</p>
+                                <p className="truncate font-medium text-gray-800">{user.email}</p>
+                                <div className="flex items-center gap-2">
+                                    <span>{user.phone_number || 'No phone number added'}</span>
+                                    {user.phone_number && (
+                                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-green-100 text-green-700">
+                                            Verified
+                                        </span>
+                                    )}
+                                </div>
+                                <p>
+                                    Sign-up Method:{' '}
+                                    <span className="font-semibold text-gray-800">
+                                        {user.has_usable_password === false ? 'Google OAuth' : 'Email & Password'}
+                                    </span>
+                                </p>
+                                <p>
+                                    Two-Factor Auth:{' '}
+                                    <span
+                                        className={`font-semibold ${
+                                            user.two_factor_enabled ? 'text-green-700' : 'text-gray-500'
+                                        }`}
+                                    >
+                                        {user.two_factor_enabled ? 'Enabled' : 'Disabled'}
+                                    </span>
+                                </p>
                                 <p>
                                     Joined{' '}
                                     {user.date_joined
                                         ? new Date(user.date_joined).toLocaleDateString('en-US', {
                                               month: 'long',
+                                              day: 'numeric',
                                               year: 'numeric',
                                           })
                                         : 'Recently'}
@@ -354,8 +414,87 @@ const AdminUserDetail = () => {
                             </div>
                         </div>
 
-                        {/* Responsibilities Card (Staff / Hotel Staff / Admin) vs Personal Info (Customer) */}
-                        {!isCustomer ? (
+                        {/* Personal & Contact Details (Visible for All Roles) */}
+                        <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs">
+                            <div className="flex items-center justify-between pb-3 mb-4 border-b border-gray-100">
+                                <h4 className="text-sm font-bold text-gray-900">
+                                    Personal &amp; Contact Details
+                                </h4>
+                                <button
+                                    type="button"
+                                    onClick={openEditModal}
+                                    className="text-[11px] font-semibold text-[#5a1c1d] hover:underline cursor-pointer"
+                                >
+                                    Edit
+                                </button>
+                            </div>
+
+                            {fetchingDetails && !user.primary_address && !user.date_of_birth ? (
+                                <p className="text-xs text-gray-400">Syncing profile details...</p>
+                            ) : (
+                                <div className="grid grid-cols-2 gap-4 text-[12px]">
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            First Name
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5">
+                                            {user.first_name || 'Not provided'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            Last Name
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5">
+                                            {user.last_name || 'Not provided'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            Date of Birth
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5">
+                                            {formatDateOfBirth(user.date_of_birth)}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            Gender
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5">
+                                            {user.gender || 'Not provided'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            Nationality
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5">
+                                            {user.nationality || 'Not provided'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            Mobile Number
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5">
+                                            {user.phone_number || 'Not provided'}
+                                        </p>
+                                    </div>
+                                    <div className="col-span-2">
+                                        <p className="text-[10px] font-semibold uppercase text-gray-400">
+                                            Primary Address
+                                        </p>
+                                        <p className="font-medium text-gray-800 mt-0.5 whitespace-pre-line">
+                                            {user.primary_address || 'Not provided'}
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Responsibilities Card (Staff / Hotel Staff / Admin) */}
+                        {!isCustomer && (
                             <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs">
                                 <h4 className="text-sm font-bold text-gray-900 mb-4 pb-3 border-b border-gray-100">
                                     Access Scope &amp; Responsibilities
@@ -370,22 +509,6 @@ const AdminUserDetail = () => {
                                         </li>
                                     ))}
                                 </ul>
-                            </div>
-                        ) : (
-                            <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs">
-                                <h4 className="text-sm font-bold text-gray-900 mb-4 pb-3 border-b border-gray-100">
-                                    Personal Information
-                                </h4>
-                                <div className="grid grid-cols-2 gap-4 text-[12px]">
-                                    <div>
-                                        <p className="text-[10px] font-semibold uppercase text-gray-400">Role</p>
-                                        <p className="font-medium text-gray-800 mt-0.5">Customer</p>
-                                    </div>
-                                    <div>
-                                        <p className="text-[10px] font-semibold uppercase text-gray-400">Language</p>
-                                        <p className="font-medium text-gray-800 mt-0.5">English</p>
-                                    </div>
-                                </div>
                             </div>
                         )}
                     </div>
@@ -480,7 +603,6 @@ const AdminUserDetail = () => {
                         {/* 2. HOTEL STAFF VIEW */}
                         {isHotelStaff && (
                             <>
-                                {/* Assigned Property Banner */}
                                 <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
                                     <div className="flex items-center gap-4">
                                         <div className="w-11 h-11 rounded-xl bg-[#f4e6e6] text-[#5a1c1d] flex items-center justify-center shrink-0">
@@ -505,7 +627,6 @@ const AdminUserDetail = () => {
                                     </span>
                                 </div>
 
-                                {/* Hotel Staff KPI Grid */}
                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                                     <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-xs">
                                         <p className="text-[11px] text-gray-500 mb-1">Total Physical Rooms</p>
@@ -533,7 +654,6 @@ const AdminUserDetail = () => {
                                     </div>
                                 </div>
 
-                                {/* Hotel Staff Activity Tabs */}
                                 <div className="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
                                     <div className="px-6 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
                                         <h4 className="text-sm font-bold text-gray-900">
@@ -605,6 +725,103 @@ const AdminUserDetail = () => {
                                     </div>
                                 </div>
 
+                                {/* Complete Customer Profile & Contact Information */}
+                                <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs">
+                                    <div className="flex items-center justify-between pb-3.5 mb-5 border-b border-gray-100">
+                                        <h4 className="text-sm font-bold text-gray-900">
+                                            Customer Profile &amp; Contact Information
+                                        </h4>
+                                        <button
+                                            type="button"
+                                            onClick={openEditModal}
+                                            className="text-[11px] font-semibold text-[#5a1c1d] hover:underline cursor-pointer"
+                                        >
+                                            Edit Details
+                                        </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[12px]">
+                                        <div className="p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                First Name
+                                            </p>
+                                            <p className="font-semibold text-gray-900 mt-1">
+                                                {user.first_name || 'Not provided'}
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Last Name
+                                            </p>
+                                            <p className="font-semibold text-gray-900 mt-1">
+                                                {user.last_name || 'Not provided'}
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Date of Birth
+                                            </p>
+                                            <p className="font-semibold text-gray-900 mt-1">
+                                                {formatDateOfBirth(user.date_of_birth)}
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Gender
+                                            </p>
+                                            <p className="font-semibold text-gray-900 mt-1">
+                                                {user.gender || 'Not provided'}
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Nationality
+                                            </p>
+                                            <p className="font-semibold text-gray-900 mt-1">
+                                                {user.nationality || 'Not provided'}
+                                            </p>
+                                        </div>
+
+                                        <div className="p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Mobile Number
+                                            </p>
+                                            <div className="flex items-center gap-2 mt-1">
+                                                <span className="font-semibold text-gray-900">
+                                                    {user.phone_number || 'Not provided'}
+                                                </span>
+                                                {user.phone_number && (
+                                                    <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-green-100 text-green-700">
+                                                        Verified
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="sm:col-span-2 lg:col-span-3 p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Email Address
+                                            </p>
+                                            <p className="font-semibold text-gray-900 mt-1">
+                                                {user.email}
+                                            </p>
+                                        </div>
+
+                                        <div className="sm:col-span-2 lg:col-span-3 p-3.5 rounded-xl bg-[#f9f6f5] border border-gray-100">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                                Primary Address
+                                            </p>
+                                            <p className="font-medium text-gray-800 mt-1 whitespace-pre-line">
+                                                {user.primary_address || 'Not provided'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 <div className="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
                                     <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
                                         <h4 className="text-sm font-bold text-gray-900">Package History</h4>
@@ -657,7 +874,7 @@ const AdminUserDetail = () => {
             {/* Edit Modal */}
             {isEditing && (
                 <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-gray-100 p-6">
+                    <div className="w-full max-w-lg bg-white rounded-2xl shadow-xl border border-gray-100 p-6 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between mb-5">
                             <h3 className="text-lg font-bold text-gray-900">Edit Account</h3>
                             <button
@@ -684,7 +901,12 @@ const AdminUserDetail = () => {
                                     <input
                                         type="text"
                                         value={formData.first_name}
-                                        onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
+                                        onChange={(e) =>
+                                            setFormData({
+                                                ...formData,
+                                                first_name: e.target.value.replace(/[0-9]/g, ''),
+                                            })
+                                        }
                                         className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
                                     />
                                 </div>
@@ -695,7 +917,80 @@ const AdminUserDetail = () => {
                                     <input
                                         type="text"
                                         value={formData.last_name}
-                                        onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
+                                        onChange={(e) =>
+                                            setFormData({
+                                                ...formData,
+                                                last_name: e.target.value.replace(/[0-9]/g, ''),
+                                            })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-1">
+                                        Phone Number
+                                    </label>
+                                    <input
+                                        type="tel"
+                                        value={formData.phone_number}
+                                        onChange={(e) =>
+                                            setFormData({
+                                                ...formData,
+                                                phone_number: e.target.value.replace(/[^\d+\s-]/g, ''),
+                                            })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-1">
+                                        Date of Birth
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={formData.date_of_birth}
+                                        onChange={(e) =>
+                                            setFormData({ ...formData, date_of_birth: e.target.value })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-1">
+                                        Gender
+                                    </label>
+                                    <select
+                                        value={formData.gender}
+                                        onChange={(e) =>
+                                            setFormData({ ...formData, gender: e.target.value })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
+                                    >
+                                        <option value="">Not specified</option>
+                                        <option value="Male">Male</option>
+                                        <option value="Female">Female</option>
+                                        <option value="Other">Other</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-1">
+                                        Nationality
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={formData.nationality}
+                                        onChange={(e) =>
+                                            setFormData({
+                                                ...formData,
+                                                nationality: e.target.value.replace(/[0-9]/g, ''),
+                                            })
+                                        }
                                         className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
                                     />
                                 </div>
@@ -703,13 +998,15 @@ const AdminUserDetail = () => {
 
                             <div>
                                 <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-1">
-                                    Phone Number
+                                    Primary Address
                                 </label>
-                                <input
-                                    type="tel"
-                                    value={formData.phone_number}
-                                    onChange={(e) => setFormData({ ...formData, phone_number: e.target.value })}
-                                    className="w-full px-3.5 py-2.5 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
+                                <textarea
+                                    rows={2}
+                                    value={formData.primary_address}
+                                    onChange={(e) =>
+                                        setFormData({ ...formData, primary_address: e.target.value })
+                                    }
+                                    className="w-full px-3.5 py-2 text-[13px] border border-gray-200 rounded-lg focus:outline-none focus:border-[#5a1c1d]"
                                 />
                             </div>
 

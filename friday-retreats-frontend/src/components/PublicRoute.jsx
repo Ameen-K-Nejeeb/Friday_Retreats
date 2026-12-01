@@ -2,26 +2,15 @@ import React from 'react';
 import { useSelector } from 'react-redux';
 import { Navigate, Outlet } from 'react-router-dom';
 
-const getDashboardByRole = (role) => {
-    switch (role) {
-        case 'ADMIN':
-            return '/admin/dashboard';
-        case 'HOTEL_STAFF':
-            return '/hotel/dashboard';
-        case 'STAFF':
-            return '/staff/dashboard';
-        case 'USER':
-        default:
-            return '/home';
-    }
-};
-
 const PublicRoute = () => {
-    const { token, role } = useSelector((state) => state.auth);
+    const { token, role, requiresPhoneVerification } = useSelector((state) => state.auth);
 
-    // If already logged in, block access to Login/Register and redirect
-    if (token && role) {
-        return <Navigate to={getDashboardByRole(role)} replace />;
+    if (token) {
+        if (role === 'ADMIN') return <Navigate to="/admin/dashboard" replace />;
+        if (role === 'STAFF') return <Navigate to="/staff/dashboard" replace />;
+        if (role === 'HOTEL_STAFF') return <Navigate to="/hotel/dashboard" replace />;
+        if (requiresPhoneVerification) return <Outlet />;
+        return <Navigate to="/home" replace />;
     }
 
     return <Outlet />;

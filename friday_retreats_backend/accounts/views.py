@@ -1,33 +1,38 @@
+import re
+from datetime import datetime
+
+import requests
 from django.conf import settings
+from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
+from django.db import transaction
+from django.db.models import Sum
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import filters, generics, status
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import AllowAny
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-import requests
-import secrets
-import string
-
-from .models import CustomUser, OTPRecord
+from .models import CustomUser, OTPRecord, Permission, StaffRole
 from .permissions import IsAdminUser, IsHotelStaffUser
 from .serializers import (
     AdminUserListSerializer,
     CustomTokenObtainPairSerializer,
+    PermissionSerializer,
+    StaffRoleSerializer,
     UserSignupSerializer,
 )
 
-from rest_framework.permissions import IsAuthenticated
-from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
-from django.contrib.auth.tokens import default_token_generator
-from django.utils.encoding import force_bytes, force_str
 
-from .serializers import PermissionSerializer, StaffRoleSerializer
-from .models import CustomUser, Permission, StaffRole
-from django.db import transaction
+# ==============================================================================
+# 1. AUTHENTICATION, REGISTRATION, OTP & GOOGLE OAUTH
+# ==============================================================================
 
 
 class CustomTokenObtainView(TokenObtainPairView):
@@ -38,83 +43,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
 
 
-class HotelInventoryView(APIView):
-    permission_classes = [IsHotelStaffUser]
-
-    def get(self, request):
-        return Response({"message": "Welcome to the Hotel Staff portal."})
-
-
-class GlobalSettingsView(APIView):
-    permission_classes = [IsAdminUser]
-
-    def post(self, request):
-        return Response({"message": "Platform settings updated."})
-
-
-class StandardResultsSetPagination(PageNumberPagination):
-    page_size = 10
-    page_size_query_param = 'page_size'
-    max_page_size = 100
-
-
-class AdminUserListView(generics.ListAPIView):
-    queryset = CustomUser.objects.all().order_by('-date_joined')
-    serializer_class = AdminUserListSerializer
-    permission_classes = [IsAdminUser]
-    pagination_class = StandardResultsSetPagination
-    filter_backends = [filters.SearchFilter]
-    search_fields = ['email']
-
-class AdminDeleteUserView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def delete(self, request, pk):
-        if request.user.role != 'ADMIN':
-            return Response(
-                {"error": "Admin privileges required."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        user = get_object_or_404(CustomUser, pk=pk)
-
-        # Only prevent the logged-in admin from deleting themselves
-        if user.id == request.user.id:
-            return Response(
-                {"error": "You cannot delete your own admin account."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user.delete()
-        return Response(
-            {"message": "User permanently deleted."},
-            status=status.HTTP_200_OK,
-        )
-
-class ToggleUserStatusView(APIView):
-    permission_classes = [IsAdminUser]
-
-    def patch(self, request, pk):
-        if request.user.id == pk:
-            return Response(
-                {"error": "You cannot block or unblock your own admin account."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = get_object_or_404(CustomUser, pk=pk)
-        user.is_active = not user.is_active
-        user.save()
-
-        action = "unblocked" if user.is_active else "blocked"
-        return Response(
-            {
-                "message": f"User {user.email} has been {action} successfully.",
-                "is_active": user.is_active,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
 class RegisterUserView(APIView):
     permission_classes = [AllowAny]
 
@@ -123,10 +51,8 @@ class RegisterUserView(APIView):
         if serializer.is_valid():
             user = serializer.save()
 
-            # Generate 6-digit OTP
             otp = OTPRecord.generate_otp(user.email)
 
-            # Send Verification Email
             send_mail(
                 subject='Friday Retreats - Verify Your Email',
                 message=(
@@ -238,7 +164,6 @@ class ResendOTPView(APIView):
         )
 
 
-
 class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
 
@@ -303,7 +228,6 @@ class ResetPasswordView(APIView):
         return Response({"message": "Password updated successfully."}, status=status.HTTP_200_OK)
 
 
-"""-------------------------------------------------------------google authentication ------------------------------------------------"""
 class GoogleAuthView(APIView):
     permission_classes = [AllowAny]
 
@@ -315,7 +239,6 @@ class GoogleAuthView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Verify token and fetch user info from Google
         google_response = requests.get(
             'https://www.googleapis.com/oauth2/v3/userinfo',
             headers={'Authorization': f'Bearer {access_token}'},
@@ -329,9 +252,9 @@ class GoogleAuthView(APIView):
             )
 
         user_data = google_response.json()
-        email = user_data.get('email', '').lower()
-        first_name = user_data.get('given_name', '')
-        last_name = user_data.get('family_name', '')
+        email = user_data.get('email', '').strip().lower()
+        first_name = user_data.get('given_name', '').strip()
+        last_name = user_data.get('family_name', '').strip()
 
         if not email:
             return Response(
@@ -339,7 +262,6 @@ class GoogleAuthView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Get existing user or create a new active USER
         user, created = CustomUser.objects.get_or_create(
             email=email,
             defaults={
@@ -352,29 +274,295 @@ class GoogleAuthView(APIView):
 
         if created:
             user.set_unusable_password()
-            user.save()
+            user.save(update_fields=['password'])
         elif not user.is_active:
             return Response(
                 {"error": "This account has been blocked or deactivated."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        # Generate SimpleJWT tokens with your custom claims (role, email, fr_coins_balance)
+        user.last_login = timezone.now()
+        user.save(update_fields=['last_login'])
+
         refresh = CustomTokenObtainPairSerializer.get_token(user)
+        has_phone = bool(user.phone_number and user.phone_number.strip())
 
         return Response(
             {
                 'refresh': str(refresh),
                 'access': str(refresh.access_token),
+                'role': user.role,
+                'phone_number': user.phone_number or '',
+                'requires_phone_verification': (user.role == CustomUser.Role.USER) and not has_phone,
             },
             status=status.HTTP_200_OK,
         )
 
 
-"""------------------------------------ staff invitations --------------------------------"""
+# ==============================================================================
+# 2. CUSTOMER PROFILE & PASSWORD
+# ==============================================================================
 
 
-class AdminInviteStaffView(APIView):
+class UserProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _serialize_user_profile(self, request, user):
+        full_name = f"{user.first_name} {user.last_name}".strip()
+        avatar_url = (
+            request.build_absolute_uri(user.avatar.url)
+            if getattr(user, 'avatar', None)
+            else None
+        )
+        dob_display = (
+            user.date_of_birth.strftime("%d %b %Y")
+            if user.date_of_birth
+            else ""
+        )
+        dob_iso = (
+            user.date_of_birth.strftime("%Y-%m-%d")
+            if user.date_of_birth
+            else ""
+        )
+        return {
+            "id": user.id,
+            "full_name": full_name,
+            "email": user.email,
+            "phone_number": user.phone_number or "",
+            "date_of_birth": dob_iso,
+            "date_of_birth_display": dob_display,
+            "gender": user.gender or "",
+            "nationality": user.nationality or "",
+            "primary_address": user.primary_address or "",
+            "avatar_url": avatar_url,
+            "two_factor_enabled": user.two_factor_enabled,
+            "member_since": user.date_joined.year if user.date_joined else 2026,
+            "fr_coins_balance": user.fr_coins_balance,
+            "has_usable_password": user.has_usable_password(),
+        }
+
+    def get(self, request):
+        return Response(
+            self._serialize_user_profile(request, request.user),
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request):
+        user = request.user
+        data = request.data
+
+        if 'full_name' in data:
+            raw_name = str(data.get('full_name', '')).strip()
+            if not raw_name:
+                return Response(
+                    {"error": "Full name cannot be empty."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if any(ch.isdigit() for ch in raw_name) or not re.match(r"^[A-Za-z\s.'-]+$", raw_name):
+                return Response(
+                    {"error": "Full name must contain only letters (no numbers)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            parts = raw_name.split(' ', 1)
+            user.first_name = parts[0]
+            user.last_name = parts[1] if len(parts) > 1 else ''
+
+        if 'phone_number' in data:
+            phone = str(data.get('phone_number', '')).strip()
+            if phone:
+                compact = re.sub(r"[\s-]", "", phone)
+                if not re.match(r"^\+?\d{10,15}$", compact):
+                    return Response(
+                        {"error": "Enter a valid phone number (10 to 15 digits)."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            user.phone_number = phone
+
+        if 'date_of_birth' in data:
+            dob_val = str(data.get('date_of_birth') or '').strip()
+            if not dob_val:
+                user.date_of_birth = None
+            else:
+                try:
+                    user.date_of_birth = datetime.strptime(dob_val, "%Y-%m-%d").date()
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid date format. Use YYYY-MM-DD."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+        if 'gender' in data:
+            user.gender = str(data.get('gender') or '').strip()
+
+        if 'nationality' in data:
+            user.nationality = str(data.get('nationality') or '').strip()
+
+        if 'primary_address' in data:
+            user.primary_address = str(data.get('primary_address') or '').strip()
+
+        if 'avatar' in request.FILES:
+            user.avatar = request.FILES['avatar']
+
+        if 'two_factor_enabled' in data:
+            val = data.get('two_factor_enabled')
+            if isinstance(val, str):
+                val = val.lower() in ['true', '1', 'yes']
+            user.two_factor_enabled = bool(val)
+
+        user.save()
+        return Response(
+            {
+                "message": "Profile updated successfully.",
+                "profile": self._serialize_user_profile(request, user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class UserChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        current_password = request.data.get('current_password', '')
+        new_password = request.data.get('new_password', '')
+        confirm_password = request.data.get('confirm_password', '')
+
+        if user.has_usable_password():
+            if not current_password:
+                return Response(
+                    {"error": "Current password is required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not user.check_password(current_password):
+                return Response(
+                    {"error": "Current password is incorrect."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        if len(new_password) < 8:
+            return Response(
+                {"error": "New password must be at least 8 characters long."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {"error": "New passwords do not match."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(new_password)
+        user.save()
+        return Response({"message": "Password updated successfully."}, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 3. ADMIN PROFILE & PASSWORD
+# ==============================================================================
+
+
+class AdminProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _serialize_profile(self, request, user):
+        full_name = f"{user.first_name} {user.last_name}".strip()
+        role_label = (
+            user.assigned_role.name
+            if getattr(user, 'assigned_role', None)
+            else 'Administrator'
+        )
+        avatar_url = (
+            request.build_absolute_uri(user.avatar.url)
+            if getattr(user, 'avatar', None)
+            else None
+        )
+        return {
+            "id": user.id,
+            "full_name": full_name,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "email": user.email,
+            "phone_number": user.phone_number or "",
+            "role_display": role_label,
+            "avatar_url": avatar_url,
+            "two_factor_enabled": user.two_factor_enabled,
+            "email_notifications": user.email_notifications,
+            "push_notifications": user.push_notifications,
+            "sms_alerts": user.sms_alerts,
+        }
+
+    def get(self, request):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(self._serialize_profile(request, request.user), status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        user = request.user
+        data = request.data
+
+        if 'full_name' in data:
+            raw_name = str(data.get('full_name', '')).strip()
+            if not raw_name:
+                return Response(
+                    {"error": "Full name cannot be empty."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if any(ch.isdigit() for ch in raw_name) or not re.match(r"^[A-Za-z\s.'-]+$", raw_name):
+                return Response(
+                    {"error": "Full name must contain only letters (no numbers)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            parts = raw_name.split(' ', 1)
+            user.first_name = parts[0]
+            user.last_name = parts[1] if len(parts) > 1 else ''
+
+        if 'email' in data:
+            new_email = str(data.get('email', '')).strip().lower()
+            if not new_email:
+                return Response(
+                    {"error": "Email address is required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if CustomUser.objects.filter(email=new_email).exclude(pk=user.pk).exists():
+                return Response(
+                    {"error": "This email address is already in use."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.email = new_email
+
+        if 'avatar' in request.FILES:
+            user.avatar = request.FILES['avatar']
+
+        for field in ['two_factor_enabled', 'email_notifications', 'push_notifications', 'sms_alerts']:
+            if field in data:
+                val = data.get(field)
+                if isinstance(val, str):
+                    val = val.lower() in ['true', '1', 'yes']
+                setattr(user, field, bool(val))
+
+        user.save()
+        return Response(
+            {
+                "message": "Profile updated successfully.",
+                "profile": self._serialize_profile(request, user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -384,178 +572,363 @@ class AdminInviteStaffView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        full_name = request.data.get('full_name', '').strip()
-        email = request.data.get('email', '').strip().lower()
-        phone_number = request.data.get('phone_number', '').strip()
-        role = request.data.get('role', 'HOTEL_STAFF').upper()
+        current_password = request.data.get('current_password', '')
+        new_password = request.data.get('new_password', '')
+        confirm_password = request.data.get('confirm_password', '')
 
-        if not full_name or not email:
+        if not current_password or not new_password:
             return Response(
-                {"error": "Full name and email address are required."},
+                {"error": "Current and new passwords are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if role not in ['STAFF', 'HOTEL_STAFF', 'ADMIN']:
+        if not request.user.check_password(current_password):
             return Response(
-                {"error": "Invalid staff role."},
+                {"error": "Current password is incorrect."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if CustomUser.objects.filter(email=email).exists():
+        if len(new_password) < 8:
             return Response(
-                {"error": "An account with this email already exists."},
+                {"error": "New password must be at least 8 characters long."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        name_parts = full_name.split(' ', 1)
-        first_name = name_parts[0]
-        last_name = name_parts[1] if len(name_parts) > 1 else ''
+        if new_password != confirm_password:
+            return Response(
+                {"error": "New passwords do not match."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        # Generate a secure temporary password
-        alphabet = string.ascii_letters + string.digits + "!@#$"
-        temp_password = ''.join(secrets.choice(alphabet) for _ in range(12))
+        request.user.set_password(new_password)
+        request.user.save()
+        return Response({"message": "Password changed successfully."}, status=status.HTTP_200_OK)
 
-        user = CustomUser.objects.create_user(
-            email=email,
-            password=temp_password,
-            first_name=first_name,
-            last_name=last_name,
-            phone_number=phone_number,
-            role=role,
-            is_active=True,
-            is_invite_pending=True,
-            is_staff=(role == 'ADMIN'),
-        )
 
-        send_mail(
-            subject='Friday Retreats - Staff Portal Invitation',
-            message=(
-                f"Hi {first_name},\n\n"
-                f"You have been invited to join the Friday Retreats Staff Portal as {role.replace('_', ' ')}.\n\n"
-                f"Login Email: {email}\n"
-                f"Temporary Password: {temp_password}\n\n"
-                f"Please sign in and use 'Forgot Password' to set your own password immediately."
-            ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False,
-        )
+# ==============================================================================
+# 4. ADMIN USER & STAFF MANAGEMENT
+# ==============================================================================
 
-        return Response(
-            {
-                "message": "Staff invitation sent successfully.",
-                "id": user.id,
-                "email": user.email,
-                "role": user.role,
-            },
-            status=status.HTTP_201_CREATED,
-        )
 
-class AdminResendInviteView(APIView):
+class StandardResultsSetPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+class AdminUserListView(generics.ListAPIView):
+    queryset = CustomUser.objects.all().order_by('-date_joined')
+    serializer_class = AdminUserListSerializer
+    permission_classes = [IsAdminUser]
+    pagination_class = StandardResultsSetPagination
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['email', 'first_name', 'last_name', 'phone_number']
+
+
+class AdminUserDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def post(self, request, pk):
+    def _serialize_user(self, request, target):
+        full_name = f"{target.first_name or ''} {target.last_name or ''}".strip()
+        avatar_url = (
+            request.build_absolute_uri(target.avatar.url)
+            if getattr(target, 'avatar', None)
+            else None
+        )
+        dob_iso = (
+            target.date_of_birth.strftime("%Y-%m-%d")
+            if getattr(target, 'date_of_birth', None)
+            else ""
+        )
+
+        managed_hotel = getattr(target, 'managed_hotel', None) or getattr(target, 'hotel', None)
+        hotel_name = getattr(managed_hotel, 'name', '') if managed_hotel else ''
+        hotel_location = getattr(managed_hotel, 'location', '') if managed_hotel else ''
+
+        return {
+            "id": target.id,
+            "first_name": target.first_name or "",
+            "last_name": target.last_name or "",
+            "full_name": full_name,
+            "email": target.email,
+            "phone_number": target.phone_number or "",
+            "date_of_birth": dob_iso,
+            "gender": getattr(target, 'gender', "") or "",
+            "nationality": getattr(target, 'nationality', "") or "",
+            "primary_address": getattr(target, 'primary_address', "") or "",
+            "avatar_url": avatar_url,
+            "role": target.role,
+            "fr_coins_balance": target.fr_coins_balance,
+            "is_active": target.is_active,
+            "is_superuser": target.is_superuser,
+            "is_invite_pending": getattr(target, 'is_invite_pending', False),
+            "two_factor_enabled": getattr(target, 'two_factor_enabled', False),
+            "has_usable_password": target.has_usable_password(),
+            "hotel_name": hotel_name,
+            "hotel_location": hotel_location,
+            "date_joined": target.date_joined,
+            "last_login": target.last_login,
+        }
+
+    def get(self, request, pk=None, user_id=None):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        target_id = pk if pk is not None else user_id
+        target = get_object_or_404(CustomUser, pk=target_id)
+        return Response(self._serialize_user(request, target), status=status.HTTP_200_OK)
+
+    def patch(self, request, pk=None, user_id=None):
         if request.user.role != 'ADMIN':
             return Response(
                 {"error": "Admin privileges required."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        user = get_object_or_404(CustomUser, pk=pk)
+        target_id = pk if pk is not None else user_id
+        target = get_object_or_404(CustomUser, pk=target_id)
+        data = request.data
 
-        if not user.is_invite_pending:
+        if target.pk == request.user.pk and data.get('is_active') is False:
             return Response(
-                {"error": "This account has already been activated."},
+                {"error": "You cannot deactivate your own admin account."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
-        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
-        invite_link = f"{frontend_url}/set-password/{uid}/{token}"
+        if 'first_name' in data:
+            first = str(data.get('first_name') or '').strip()
+            if any(ch.isdigit() for ch in first):
+                return Response(
+                    {"error": "First name cannot contain numbers."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            target.first_name = first
 
-        send_mail(
-            subject='Friday Retreats - Reminder: Activate Your Staff Account',
-            message=(
-                f"Hi {user.first_name or 'there'},\n\n"
-                f"Here is your fresh activation link for the Friday Retreats Portal:\n"
-                f"{invite_link}\n\n"
-                f"This link is valid for 24 hours and can only be used once."
-            ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-            fail_silently=False,
-        )
+        if 'last_name' in data:
+            last = str(data.get('last_name') or '').strip()
+            if any(ch.isdigit() for ch in last):
+                return Response(
+                    {"error": "Last name cannot contain numbers."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            target.last_name = last
+
+        if 'phone_number' in data:
+            phone = str(data.get('phone_number') or '').strip()
+            if phone:
+                compact = re.sub(r"[\s-]", "", phone)
+                if not re.match(r"^\+?\d{10,15}$", compact):
+                    return Response(
+                        {"error": "Enter a valid phone number (10 to 15 digits)."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if CustomUser.objects.filter(phone_number=phone).exclude(pk=target.pk).exists():
+                    return Response(
+                        {"error": "This phone number is already used by another account."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            target.phone_number = phone
+
+        if 'date_of_birth' in data:
+            dob_val = str(data.get('date_of_birth') or '').strip()
+            if not dob_val:
+                target.date_of_birth = None
+            else:
+                try:
+                    target.date_of_birth = datetime.strptime(dob_val, "%Y-%m-%d").date()
+                except ValueError:
+                    return Response(
+                        {"error": "Invalid date format. Use YYYY-MM-DD."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+        if 'gender' in data:
+            target.gender = str(data.get('gender') or '').strip()
+
+        if 'nationality' in data:
+            target.nationality = str(data.get('nationality') or '').strip()
+
+        if 'primary_address' in data:
+            target.primary_address = str(data.get('primary_address') or '').strip()
+
+        if 'role' in data and target.pk != request.user.pk:
+            new_role = data.get('role')
+            if new_role in ['USER', 'STAFF', 'HOTEL_STAFF', 'ADMIN']:
+                target.role = new_role
+                target.is_staff = (new_role == 'ADMIN')
+
+        if 'fr_coins_balance' in data and target.role == 'USER':
+            try:
+                coins = int(data.get('fr_coins_balance', 0))
+                if coins < 0:
+                    raise ValueError()
+                target.fr_coins_balance = coins
+            except (ValueError, TypeError):
+                return Response(
+                    {"error": "FR Coins balance must be a non-negative integer."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        if 'is_active' in data and target.role != 'ADMIN' and not target.is_superuser:
+            target.is_active = bool(data.get('is_active'))
+
+        target.save()
+        return Response(self._serialize_user(request, target), status=status.HTTP_200_OK)
+
+
+class ToggleUserStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, user_id=None, pk=None):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        target_id = user_id if user_id is not None else pk
+        target = get_object_or_404(CustomUser, pk=target_id)
+
+        if target.role == 'ADMIN' or target.is_superuser or target.pk == request.user.pk:
+            return Response(
+                {"error": "Administrator accounts cannot be blocked."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        target.is_active = not target.is_active
+        target.save(update_fields=['is_active'])
 
         return Response(
-            {"message": f"Invitation resent to {user.email}."},
+            {
+                "message": f"Account {'activated' if target.is_active else 'blocked'} successfully.",
+                "is_active": target.is_active,
+            },
             status=status.HTTP_200_OK,
         )
 
-class AdminUserDetailView(APIView):
+
+class AdminDeleteUserView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request, pk):
+    def delete(self, request, user_id=None, pk=None):
         if request.user.role != 'ADMIN':
-            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
-        user = get_object_or_404(CustomUser, pk=pk)
-        return Response({
-            "id": user.id,
-            "first_name": user.first_name,
-            "last_name": user.last_name,
-            "email": user.email,
-            "phone_number": getattr(user, 'phone_number', ''),
-            "role": user.role,
-            "is_active": user.is_active,
-            "is_invite_pending": getattr(user, 'is_invite_pending', False),
-            "fr_coins_balance": getattr(user, 'fr_coins_balance', 0),
-            "date_joined": user.date_joined,
-            "last_login": user.last_login,
-        }, status=status.HTTP_200_OK)
+        target_id = pk if pk is not None else user_id
+        target = get_object_or_404(CustomUser, pk=target_id)
 
-    def patch(self, request, pk):
-        if request.user.role != 'ADMIN':
-            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+        if target.pk == request.user.pk or target.is_superuser:
+            return Response(
+                {"error": "You cannot delete your own account or a superuser."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        user = get_object_or_404(CustomUser, pk=pk)
-        data = request.data
-
-        # Prevent self-deactivation
-        if user.id == request.user.id and data.get('is_active') is False:
-            return Response({"error": "You cannot deactivate your own admin account."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if 'first_name' in data:
-            user.first_name = data['first_name'].strip()
-        if 'last_name' in data:
-            user.last_name = data['last_name'].strip()
-        if 'phone_number' in data and hasattr(user, 'phone_number'):
-            user.phone_number = data['phone_number'].strip()
-        if 'role' in data and data['role'] in ['USER', 'STAFF', 'HOTEL_STAFF', 'ADMIN']:
-            user.role = data['role']
-            user.is_staff = (data['role'] == 'ADMIN')
-        if 'is_active' in data and user.role != 'ADMIN':
-            user.is_active = bool(data['is_active'])
-        if 'fr_coins_balance' in data and hasattr(user, 'fr_coins_balance'):
-            user.fr_coins_balance = int(data['fr_coins_balance'])
-
-        user.save()
-
-        return Response({
-            "id": user.id,
-            "first_name": user.first_name,
-            "last_name": user.last_name,
-            "email": user.email,
-            "phone_number": getattr(user, 'phone_number', ''),
-            "role": user.role,
-            "is_active": user.is_active,
-            "fr_coins_balance": getattr(user, 'fr_coins_balance', 0),
-            "date_joined": user.date_joined,
-        }, status=status.HTTP_200_OK)
+        target.delete()
+        return Response(
+            {"message": "User account deleted permanently."},
+            status=status.HTTP_200_OK,
+        )
 
 
+INDIAN_PHONE_REGEX = re.compile(r"^\+91[6-9]\d{9}$")
 
-"""---------------------------------invitation admin, staff, hotel_staff ----------------------"""
+
+def normalize_indian_phone(raw_phone):
+    compact = re.sub(r"[\s-]", "", str(raw_phone or "").strip())
+    if re.match(r"^[6-9]\d{9}$", compact):
+        compact = f"+91{compact}"
+    return compact
+
+
+class SendPhoneOTPView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        phone = normalize_indian_phone(request.data.get('phone_number'))
+        if not INDIAN_PHONE_REGEX.match(phone):
+            return Response(
+                {"error": "Enter a valid Indian mobile number (+91 followed by 10 digits)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if CustomUser.objects.filter(phone_number=phone).exclude(pk=request.user.pk).exists():
+            return Response(
+                {"error": "This mobile number is already registered with another account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        otp_code = PhoneOTPRecord.generate_otp(phone)
+        print(f"\n[FRIDAY RETREATS SMS OTP] Phone: {phone} | OTP: {otp_code}\n")
+
+        payload = {
+            "message": f"Verification code sent to {phone}.",
+            "phone_number": phone,
+        }
+        if settings.DEBUG:
+            payload["dev_otp"] = otp_code
+
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class VerifyPhoneOTPView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        phone = normalize_indian_phone(request.data.get('phone_number'))
+        otp_input = str(request.data.get('otp', '')).strip()
+
+        if not INDIAN_PHONE_REGEX.match(phone):
+            return Response(
+                {"error": "Invalid Indian mobile number format."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not re.match(r"^\d{6}$", otp_input):
+            return Response(
+                {"error": "Enter the 6-digit verification code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        record = (
+            PhoneOTPRecord.objects.filter(phone_number=phone, is_verified=False)
+            .order_by('-created_at')
+            .first()
+        )
+        if not record or not record.is_valid() or record.otp != otp_input:
+            return Response(
+                {"error": "Invalid or expired OTP. Please request a new code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if CustomUser.objects.filter(phone_number=phone).exclude(pk=request.user.pk).exists():
+            return Response(
+                {"error": "This mobile number is already linked to another account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        record.is_verified = True
+        record.save(update_fields=['is_verified'])
+
+        user = request.user
+        user.phone_number = phone
+        user.save(update_fields=['phone_number'])
+
+        return Response(
+            {
+                "message": "Mobile number verified and saved to your profile.",
+                "phone_number": user.phone_number,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+
+
 
 class AdminInviteStaffView(APIView):
     permission_classes = [IsAuthenticated]
@@ -585,7 +958,6 @@ class AdminInviteStaffView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Resolve StaffRole (either selected by ID or matched by base_role)
         staff_role = None
         if assigned_role_id:
             staff_role = get_object_or_404(StaffRole, pk=assigned_role_id, is_active=True)
@@ -646,6 +1018,48 @@ class AdminInviteStaffView(APIView):
         )
 
 
+class AdminResendInviteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Admin privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        user = get_object_or_404(CustomUser, pk=pk)
+
+        if not user.is_invite_pending:
+            return Response(
+                {"error": "This account has already been activated."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+        invite_link = f"{frontend_url}/set-password/{uid}/{token}"
+
+        send_mail(
+            subject='Friday Retreats - Reminder: Activate Your Staff Account',
+            message=(
+                f"Hi {user.first_name or 'there'},\n\n"
+                f"Here is your fresh activation link for the Friday Retreats Portal:\n"
+                f"{invite_link}\n\n"
+                f"This link is valid for 24 hours and can only be used once."
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+
+        return Response(
+            {"message": f"Invitation resent to {user.email}."},
+            status=status.HTTP_200_OK,
+        )
+
+
 class SetInvitedPasswordView(APIView):
     permission_classes = [AllowAny]
 
@@ -692,7 +1106,11 @@ class SetInvitedPasswordView(APIView):
         )
 
 
-"""--------------------rbac-------------------"""
+# ==============================================================================
+# 5. RBAC (ROLES & PERMISSIONS)
+# ==============================================================================
+
+
 class AdminPermissionListView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -702,10 +1120,13 @@ class AdminPermissionListView(APIView):
 
         permissions = Permission.objects.all()
         serializer = PermissionSerializer(permissions, many=True)
-        return Response({
-            "total_permissions": permissions.count(),
-            "permissions": serializer.data,
-        }, status=status.HTTP_200_OK)
+        return Response(
+            {
+                "total_permissions": permissions.count(),
+                "permissions": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class AdminRoleListCreateView(APIView):
@@ -722,16 +1143,19 @@ class AdminRoleListCreateView(APIView):
         ).count()
 
         serializer = StaffRoleSerializer(roles, many=True)
-        return Response({
-            "stats": {
-                "total_roles": roles.count(),
-                "active_roles": roles.filter(is_active=True).count(),
-                "custom_roles": roles.filter(is_custom=True).count(),
-                "staff_assigned": total_staff_assigned,
-                "total_permissions": total_permissions,
+        return Response(
+            {
+                "stats": {
+                    "total_roles": roles.count(),
+                    "active_roles": roles.filter(is_active=True).count(),
+                    "custom_roles": roles.filter(is_custom=True).count(),
+                    "staff_assigned": total_staff_assigned,
+                    "total_permissions": total_permissions,
+                },
+                "roles": serializer.data,
             },
-            "roles": serializer.data,
-        }, status=status.HTTP_200_OK)
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request):
         if request.user.role != 'ADMIN':
@@ -763,7 +1187,6 @@ class AdminRoleDetailView(APIView):
 
         role = get_object_or_404(StaffRole, pk=pk)
 
-        # Protect the primary Admin role from deactivation
         if role.base_role == 'ADMIN' and not role.is_custom and request.data.get('is_active') is False:
             return Response(
                 {"error": "The primary Admin system role cannot be deactivated."},
@@ -794,6 +1217,10 @@ class AdminRoleDetailView(APIView):
         return Response({"message": "Custom role deleted."}, status=status.HTTP_200_OK)
 
 
+# ==============================================================================
+# 6. DASHBOARD OVERVIEWS & PORTAL VIEWS
+# ==============================================================================
+
 
 class AdminDashboardOverviewView(APIView):
     permission_classes = [IsAuthenticated]
@@ -807,14 +1234,12 @@ class AdminDashboardOverviewView(APIView):
 
         period = request.query_params.get('period', 'this_month')
 
-        # Live metrics from CustomUser
         active_members = CustomUser.objects.filter(role='USER', is_active=True).count()
         total_coins = (
             CustomUser.objects.filter(role='USER').aggregate(total=Sum('fr_coins_balance'))['total']
             or 0
         )
 
-        # Build live recent activity feed from latest customer signups & staff invites
         recent_users = CustomUser.objects.order_by('-date_joined')[:5]
         recent_activity = []
         for u in recent_users:
@@ -841,9 +1266,9 @@ class AdminDashboardOverviewView(APIView):
             {
                 "period": period,
                 "kpis": {
-                    "total_revenue": 0,            # Connect to Bookings/Payments when live
+                    "total_revenue": 0,
                     "revenue_growth_pct": 12.5,
-                    "total_bookings": 0,           # Connect to Bookings when live
+                    "total_bookings": 0,
                     "bookings_growth_pct": 8.2,
                     "active_members": active_members,
                     "members_growth_pct": 4.1,
@@ -864,6 +1289,414 @@ class AdminDashboardOverviewView(APIView):
                     "cancelled": 10,
                 },
                 "recent_activity": recent_activity,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+class StaffDashboardOverviewView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role not in ['STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        period = request.query_params.get('period', 'this_week')
+        staff_name = request.user.first_name or request.user.email.split('@')[0].capitalize()
+
+        return Response(
+            {
+                "staff_name": staff_name,
+                "period": period,
+                "kpis": {
+                    "total_bookings": 0,
+                    "bookings_growth_pct": 12,
+                    "pending_bookings": 0,
+                    "confirmed_bookings": 0,
+                    "revenue": 0,
+                    "revenue_growth_pct": 5,
+                    "pending_payments": 0,
+                    "refund_requests": 0,
+                },
+                "booking_overview": [
+                    {"day": "Mon", "count": 14},
+                    {"day": "Tue", "count": 22},
+                    {"day": "Wed", "count": 31},
+                    {"day": "Thu", "count": 18},
+                    {"day": "Fri", "count": 26},
+                    {"day": "Sat", "count": 11},
+                    {"day": "Sun", "count": 7},
+                ],
+                "booking_status": {
+                    "total": 0,
+                    "confirmed_pct": 75,
+                    "pending_pct": 15,
+                    "cancelled_pct": 10,
+                },
+                "recent_bookings": [],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+class StaffProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _serialize_profile(self, request, user):
+        full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+        role_label = (
+            user.assigned_role.name
+            if getattr(user, 'assigned_role', None)
+            else 'Operations Staff'
+        )
+        avatar_url = (
+            request.build_absolute_uri(user.avatar.url)
+            if getattr(user, 'avatar', None)
+            else None
+        )
+        return {
+            "id": user.id,
+            "full_name": full_name,
+            "first_name": user.first_name or "",
+            "last_name": user.last_name or "",
+            "email": user.email,
+            "phone_number": user.phone_number or "",
+            "role_display": role_label,
+            "avatar_url": avatar_url,
+            "two_factor_enabled": user.two_factor_enabled,
+            "email_notifications": user.email_notifications,
+            "push_notifications": user.push_notifications,
+            "sms_alerts": user.sms_alerts,
+            "date_joined": user.date_joined,
+        }
+
+    def get(self, request):
+        if request.user.role not in ['STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(self._serialize_profile(request, request.user), status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        if request.user.role not in ['STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        user = request.user
+        data = request.data
+
+        if 'full_name' in data:
+            raw_name = str(data.get('full_name', '')).strip()
+            if not raw_name:
+                return Response(
+                    {"error": "Full name cannot be empty."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if any(ch.isdigit() for ch in raw_name) or not re.match(r"^[A-Za-z\s.'-]+$", raw_name):
+                return Response(
+                    {"error": "Full name must contain only letters (no numbers)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            parts = raw_name.split(' ', 1)
+            user.first_name = parts[0]
+            user.last_name = parts[1] if len(parts) > 1 else ''
+
+        if 'email' in data:
+            new_email = str(data.get('email', '')).strip().lower()
+            if not new_email:
+                return Response(
+                    {"error": "Email address is required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if CustomUser.objects.filter(email=new_email).exclude(pk=user.pk).exists():
+                return Response(
+                    {"error": "This email address is already in use."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.email = new_email
+
+        if 'phone_number' in data:
+            phone = str(data.get('phone_number', '')).strip()
+            if phone:
+                compact = re.sub(r"[\s-]", "", phone)
+                if not re.match(r"^\+91[6-9]\d{9}$", compact):
+                    return Response(
+                        {"error": "Enter a valid Indian mobile number (+91 followed by 10 digits)."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if CustomUser.objects.filter(phone_number=compact).exclude(pk=user.pk).exists():
+                    return Response(
+                        {"error": "This phone number is already linked to another account."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                user.phone_number = compact
+            else:
+                user.phone_number = ""
+
+        if 'avatar' in request.FILES:
+            user.avatar = request.FILES['avatar']
+
+        for field in ['two_factor_enabled', 'email_notifications', 'push_notifications', 'sms_alerts']:
+            if field in data:
+                val = data.get(field)
+                if isinstance(val, str):
+                    val = val.lower() in ['true', '1', 'yes']
+                setattr(user, field, bool(val))
+
+        user.save()
+        return Response(
+            {
+                "message": "Staff profile updated successfully.",
+                "profile": self._serialize_profile(request, user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class StaffChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if request.user.role not in ['STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        current_password = request.data.get('current_password', '')
+        new_password = request.data.get('new_password', '')
+        confirm_password = request.data.get('confirm_password', '')
+
+        if not current_password or not new_password:
+            return Response(
+                {"error": "Current and new passwords are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not request.user.check_password(current_password):
+            return Response(
+                {"error": "Current password is incorrect."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if len(new_password) < 8:
+            return Response(
+                {"error": "New password must be at least 8 characters long."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {"error": "New passwords do not match."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        request.user.set_password(new_password)
+        request.user.save()
+        return Response({"message": "Password changed successfully."}, status=status.HTTP_200_OK)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+class HotelDashboardOverviewView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role not in ['HOTEL_STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Hotel staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        manager_name = request.user.first_name or request.user.email.split('@')[0].capitalize()
+        assigned_hotel = getattr(request.user, 'assigned_hotel', None)
+        hotel_name = getattr(assigned_hotel, 'name', None) or "My Assigned Property"
+
+        return Response(
+            {
+                "manager_name": manager_name,
+                "hotel_name": hotel_name,
+                "kpis": {
+                    "available_rooms": 0,
+                    "todays_checkins": 0,
+                    "todays_checkouts": 0,
+                    "active_bookings": 0,
+                    "blocked_rooms": 0,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class HotelInventoryView(APIView):
+    permission_classes = [IsHotelStaffUser]
+
+    def get(self, request):
+        return Response({"message": "Welcome to the Hotel Staff portal."})
+
+
+class GlobalSettingsView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def post(self, request):
+        return Response({"message": "Platform settings updated."})
+    
+
+class HotelProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _serialize_profile(self, request, user):
+        full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+        assigned_hotel = getattr(user, 'assigned_hotel', None) or getattr(user, 'managed_hotel', None)
+        hotel_name = getattr(assigned_hotel, 'name', None) or "My Assigned Property"
+        role_label = (
+            user.assigned_role.name
+            if getattr(user, 'assigned_role', None)
+            else "Hotel Staff"
+        )
+        avatar_url = (
+            request.build_absolute_uri(user.avatar.url)
+            if getattr(user, 'avatar', None)
+            else None
+        )
+
+        return {
+            "id": user.id,
+            "employee_id": f"HS-{1000 + user.id}",
+            "full_name": full_name,
+            "first_name": user.first_name or "",
+            "last_name": user.last_name or "",
+            "email": user.email,
+            "phone_number": user.phone_number or "",
+            "assigned_hotel": hotel_name,
+            "department": "Hotel Operations",
+            "role_display": role_label,
+            "is_active": user.is_active,
+            "avatar_url": avatar_url,
+        }
+
+    def get(self, request):
+        if request.user.role not in ['HOTEL_STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Hotel staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(self._serialize_profile(request, request.user), status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        if request.user.role not in ['HOTEL_STAFF', 'ADMIN']:
+            return Response(
+                {"error": "Hotel staff privileges required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        user = request.user
+        data = request.data
+
+        if 'full_name' in data:
+            raw_name = str(data.get('full_name', '')).strip()
+            if not raw_name:
+                return Response(
+                    {"error": "Full name cannot be empty."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if any(ch.isdigit() for ch in raw_name) or not re.match(r"^[A-Za-z\s.'-]+$", raw_name):
+                return Response(
+                    {"error": "Full name must contain only letters (no numbers)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            parts = raw_name.split(' ', 1)
+            user.first_name = parts[0]
+            user.last_name = parts[1] if len(parts) > 1 else ''
+
+        if 'email' in data:
+            new_email = str(data.get('email', '')).strip().lower()
+            if not new_email:
+                return Response(
+                    {"error": "Email address is required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if CustomUser.objects.filter(email=new_email).exclude(pk=user.pk).exists():
+                return Response(
+                    {"error": "This email address is already in use."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.email = new_email
+
+        if 'phone_number' in data:
+            phone = str(data.get('phone_number', '')).strip()
+            if phone:
+                compact = re.sub(r"[\s-]", "", phone)
+                if not re.match(r"^\+91[6-9]\d{9}$", compact):
+                    return Response(
+                        {"error": "Enter a valid Indian mobile number (+91 followed by 10 digits)."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if CustomUser.objects.filter(phone_number=compact).exclude(pk=user.pk).exists():
+                    return Response(
+                        {"error": "This mobile number is already linked to another account."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                user.phone_number = compact
+            else:
+                user.phone_number = ""
+
+        # Avatar upload or removal
+        remove_avatar = str(data.get('remove_avatar', '')).lower() in ['true', '1', 'yes']
+        if remove_avatar and getattr(user, 'avatar', None):
+            user.avatar.delete(save=False)
+            user.avatar = None
+        elif 'avatar' in request.FILES:
+            user.avatar = request.FILES['avatar']
+
+        user.save()
+        return Response(
+            {
+                "message": "Hotel staff profile updated successfully.",
+                "profile": self._serialize_profile(request, user),
             },
             status=status.HTTP_200_OK,
         )

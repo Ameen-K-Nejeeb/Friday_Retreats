@@ -42,6 +42,17 @@ class CustomUser(AbstractUser):
     fr_coins_balance = models.IntegerField(default=0)
     is_invite_pending = models.BooleanField(default=False)
 
+    avatar = models.FileField(upload_to='avatars/', null=True, blank=True)
+    two_factor_enabled = models.BooleanField(default=True)
+    email_notifications = models.BooleanField(default=True)
+    push_notifications = models.BooleanField(default=False)
+    sms_alerts = models.BooleanField(default=True)
+
+    date_of_birth = models.DateField(null=True, blank=True)
+    gender = models.CharField(max_length=20, blank=True, default='')
+    nationality = models.CharField(max_length=100, blank=True, default='')
+    primary_address = models.TextField(blank=True, default='')
+
     # Tell Django to use our custom manager
     objects = CustomUserManager()
 

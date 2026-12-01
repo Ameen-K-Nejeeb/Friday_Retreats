@@ -7,20 +7,31 @@ import LandingPage from './pages/LandingPage';
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
 import VerifyEmailOtp from './pages/auth/VerifyEmailOtp';
-import AdminLayout from './layouts/AdminLayout';
-import AdminUsersList from './pages/admin/AdminUsersList';
-
 import ForgotPassword from './pages/auth/ForgotPassword';
+import SetPassword from './pages/auth/SetPassword';
 
+import AdminLayout from './layouts/AdminLayout';
+import AdminDashboard from './pages/admin/adminDashbord';
+import AdminUsersList from './pages/admin/AdminUsersList';
 import AdminUserDetail from './pages/admin/AdminUserDetail';
 import AdminStaffManagement from './pages/admin/AdminStaffManagement';
 import AdminInviteStaff from './pages/admin/AdminInviteStaff';
-
-import SetPassword from './pages/auth/SetPassword';
-
 import AdminRolesPermissions from './pages/admin/AdminRolesPermissions';
 import AdminRoleForm from './pages/admin/AdminRoleForm';
-import AdminDashboard from './pages/admin/adminDashbord';
+
+import StaffLayout from './layouts/StaffLayout';
+import StaffDashboard from './pages/staff/StaffDashboard';
+import StaffProfile from './pages/staff/StaffProfile';
+
+import HotelLayout from './layouts/HotelLayout';
+import HotelDashboard from './pages/hotel/HotelDashboard';
+import HotelAccount from './pages/hotel/HotelAccount';
+
+import AdminSignOut from './pages/admin/AdminSignOut';
+import AdminProfile from './pages/admin/AdminProfile';
+
+import UserLayout from './layouts/UserLayout';
+import UserProfile from './pages/user/UserProfile';
 
 function App() {
     return (
@@ -45,34 +56,46 @@ function App() {
                 <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
                     <Route path="/admin" element={<AdminLayout />}>
                         <Route index element={<Navigate to="dashboard" replace />} />
+                        <Route path="dashboard" element={<AdminDashboard />} />
                         <Route path="users" element={<AdminUsersList />} />
                         <Route path="users/:id" element={<AdminUserDetail />} />
                         <Route path="staff" element={<AdminStaffManagement />} />
                         <Route path="staff/invite" element={<AdminInviteStaff />} />
-
-                        <Route path="/admin/roles" element={<AdminRolesPermissions />} />
-                        <Route path="/admin/roles/create" element={<AdminRoleForm />} />
-                        <Route path="/admin/roles/:id/edit" element={<AdminRoleForm />} />
-
-                        <Route path="/admin/dashboard" element={<AdminDashboard />} />
+                        <Route path="roles" element={<AdminRolesPermissions />} />
+                        <Route path="roles/create" element={<AdminRoleForm />} />
+                        <Route path="roles/:id/edit" element={<AdminRoleForm />} />
+                        <Route path="profile" element={<AdminProfile />} />
+                        <Route path="sign-out" element={<AdminSignOut />} />
                     </Route>
                 </Route>
 
                 {/* Staff Protected Routes */}
                 <Route element={<ProtectedRoute allowedRoles={['STAFF']} />}>
-                    <Route
-                        path="/staff/dashboard"
-                        element={<div className="p-8 text-xl font-bold text-[#5a1c1d]">Staff Dashboard</div>}
-                    />
+                    <Route path="/staff" element={<StaffLayout />}>
+                        <Route index element={<Navigate to="dashboard" replace />} />
+                        <Route path="dashboard" element={<StaffDashboard />} />
+                        <Route path="profile" element={<StaffProfile />} />
+                    </Route>
                 </Route>
 
                 {/* Hotel Staff Protected Routes */}
                 <Route element={<ProtectedRoute allowedRoles={['HOTEL_STAFF']} />}>
-                    <Route
-                        path="/hotel/dashboard"
-                        element={<div className="p-8 text-xl font-bold text-[#5a1c1d]">Hotel Staff Dashboard</div>}
-                    />
+                    <Route path="/hotel" element={<HotelLayout />}>
+                        <Route index element={<Navigate to="dashboard" replace />} />
+                        <Route path="dashboard" element={<HotelDashboard />} />
+                        <Route path="account" element={<HotelAccount />} />
+                    </Route>
                 </Route>
+
+                {/* User Protected Routes */}
+                <Route element={<ProtectedRoute allowedRoles={['USER']} />}>
+                    <Route path="/home" element={<LandingPage />} />
+                    <Route path="/account" element={<UserLayout />}>
+                        <Route index element={<Navigate to="profile" replace />} />
+                        <Route path="profile" element={<UserProfile />} />
+                    </Route>
+                </Route>
+
 
                 {/* Catch-all */}
                 <Route path="*" element={<Navigate to="/" replace />} />

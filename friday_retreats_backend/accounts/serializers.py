@@ -3,10 +3,13 @@ from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
 from .models import CustomUser
 
-
+import re
 from rest_framework import serializers
 from .models import Permission, StaffRole
 
+
+NAME_PATTERN = re.compile(r"^[A-Za-z\s.'-]+$")
+INDIAN_PHONE_PATTERN = re.compile(r"^(?:\+91|91|0)?[6-9]\d{9}$")
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     @classmethod
@@ -33,20 +36,50 @@ class AdminUserListSerializer(serializers.ModelSerializer):
         ]
 
 class UserSignupSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, validators=[validate_password])
+    password = serializers.CharField(write_only=True, min_length=8)
 
     class Meta:
         model = CustomUser
-        fields = ['first_name', 'last_name', 'email', 'password']
+        fields = ['first_name', 'last_name', 'email', 'phone_number', 'password']
+
+    def validate_first_name(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("First name is required.")
+        if any(char.isdigit() for char in cleaned) or not NAME_PATTERN.match(cleaned):
+            raise serializers.ValidationError("First name cannot contain numbers or special characters.")
+        return cleaned
+
+    def validate_last_name(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Last name is required.")
+        if any(char.isdigit() for char in cleaned) or not NAME_PATTERN.match(cleaned):
+            raise serializers.ValidationError("Last name cannot contain numbers or special characters.")
+        return cleaned
+
+    def validate_phone_number(self, value):
+        if not value:
+            raise serializers.ValidationError("Phone number is required.")
+
+        compact = re.sub(r"[\s-]", "", value.strip())
+        if not INDIAN_PHONE_PATTERN.match(compact):
+            raise serializers.ValidationError(
+                "Enter a valid 10-digit Indian mobile number starting with 6-9 (with or without +91 / 91)."
+            )
+
+        digits_only = re.sub(r"\D", "", compact)
+        return f"+91{digits_only[-10:]}"
 
     def create(self, validated_data):
         return CustomUser.objects.create_user(
-            email=validated_data['email'],
+            email=validated_data['email'].lower(),
             password=validated_data['password'],
-            first_name=validated_data.get('first_name', ''),
-            last_name=validated_data.get('last_name', ''),
+            first_name=validated_data['first_name'],
+            last_name=validated_data['last_name'],
+            phone_number=validated_data['phone_number'],
             role=CustomUser.Role.USER,
-            is_active=False
+            is_active=False,
         )
 
 class AdminUserListSerializer(serializers.ModelSerializer):
@@ -57,6 +90,39 @@ class AdminUserListSerializer(serializers.ModelSerializer):
             'role', 'is_active', 'is_invite_pending', 'fr_coins_balance',
             'date_joined', 'last_login',
         ]
+
+class AdminUserSerializer(serializers.ModelSerializer):
+    avatar_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CustomUser
+        fields = [
+            'id',
+            'email',
+            'first_name',
+            'last_name',
+            'phone_number',
+            'date_of_birth',
+            'gender',
+            'nationality',
+            'primary_address',
+            'avatar_url',
+            'role',
+            'fr_coins_balance',
+            'is_active',
+            'is_superuser',
+            'is_invite_pending',
+            'two_factor_enabled',
+            'date_joined',
+            'last_login',
+            # keep any existing custom fields/methods you already have (e.g., hotel_name, hotel_location)
+        ]
+
+    def get_avatar_url(self, obj):
+        request = self.context.get('request')
+        if getattr(obj, 'avatar', None):
+            return request.build_absolute_uri(obj.avatar.url) if request else obj.avatar.url
+        return None
 
 
 

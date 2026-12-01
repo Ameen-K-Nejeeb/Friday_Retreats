@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, Link } from "react-router-dom";
-import { loginUser } from "../../features/auth/authSlice";
+import {
+  loginUser,
+  googleLoginUser,
+  clearError,
+} from "../../features/auth/authSlice";
 import loginBgImage from "../../assets/villa.jpg";
-
 import { useGoogleLogin } from "@react-oauth/google";
 
 const Login = () => {
@@ -13,6 +16,7 @@ const Login = () => {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [localError, setLocalError] = useState(null);
 
   useEffect(() => {
     if (token && role) {
@@ -35,17 +39,23 @@ const Login = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    setLocalError(null);
+    dispatch(clearError());
     dispatch(loginUser({ email: email.trim().toLowerCase(), password }));
   };
 
   const handleGoogleLogin = useGoogleLogin({
     onSuccess: (tokenResponse) => {
+      setLocalError(null);
+      dispatch(clearError());
       dispatch(googleLoginUser(tokenResponse.access_token));
     },
     onError: () => {
-      console.error("Google Sign-In failed");
+      setLocalError("Google Sign-In failed. Please try again.");
     },
   });
+
+  const displayError = localError || error;
 
   return (
     <div className="flex min-h-screen w-full font-sans bg-white">
@@ -74,9 +84,9 @@ const Login = () => {
             </p>
           </div>
 
-          {error && (
+          {displayError && (
             <div className="p-3 mb-6 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md">
-              {error}
+              {displayError}
             </div>
           )}
 
@@ -137,10 +147,11 @@ const Login = () => {
 
           <button
             type="button"
+            disabled={loading}
             onClick={() => handleGoogleLogin()}
-            className="flex items-center justify-center w-full py-3 mb-8 text-[13px] font-medium text-gray-700 transition bg-white border border-gray-200 rounded-md hover:bg-gray-50 cursor-pointer"
+            className="flex items-center justify-center w-full py-3 text-[13px] font-medium text-gray-600 transition bg-white border border-gray-200 rounded-md hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
           >
-            <svg className="w-[18px] h-[18px] mr-2" viewBox="0 0 24 24">
+            <svg className="w-4 h-4 mr-2" viewBox="0 0 24 24">
               <path
                 fill="#4285F4"
                 d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -161,13 +172,13 @@ const Login = () => {
             Google
           </button>
 
-          <p className="text-[13px] text-center text-gray-500">
-            Don't have an account?{" "}
+          <p className="mt-8 text-[13px] text-center text-gray-500">
+            Don&apos;t have an account?{" "}
             <Link
               to="/register"
               className="text-[#6a2020] font-medium hover:underline"
             >
-              Join FR Club
+              Register
             </Link>
           </p>
         </div>

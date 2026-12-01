@@ -1,11 +1,16 @@
 import React, { useState } from "react";
 import axios from "axios";
 import { useNavigate, Link } from "react-router-dom";
+import { useDispatch } from "react-redux";
+import { useGoogleLogin } from "@react-oauth/google";
+import { googleLoginUser } from "../../features/auth/authSlice";
 
-import { useGoogleLogin } from '@react-oauth/google';
+const NAME_REGEX = /^[A-Za-z\s.'-]+$/;
+const INDIAN_PHONE_REGEX = /^(?:\+91|91|0)?[6-9]\d{9}$/;
 
 const Register = () => {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -15,24 +20,94 @@ const Register = () => {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
-  
-
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // Block numbers from being typed or pasted into First Name / Last Name
+  const handleNameChange = (field, setter) => (e) => {
+    const rawValue = e.target.value;
+    const hasDigits = /\d/.test(rawValue);
+    const cleanedValue = rawValue.replace(/[0-9]/g, "");
+
+    setter(cleanedValue);
+    setFieldErrors((prev) => ({
+      ...prev,
+      [field]: hasDigits ? "Numbers are not allowed in name fields." : "",
+    }));
+  };
+
+  // Allow only digits, +, spaces, and hyphens in Phone Number
+  const handlePhoneChange = (e) => {
+    const cleanedPhone = e.target.value.replace(/[^\d+\s-]/g, "");
+    setPhone(cleanedPhone);
+    if (fieldErrors.phone) {
+      setFieldErrors((prev) => ({ ...prev, phone: "" }));
+    }
+  };
+
+  const validateForm = () => {
+    const errors = {};
+
+    const cleanFirst = firstName.trim();
+    if (!cleanFirst) {
+      errors.firstName = "First name is required.";
+    } else if (/\d/.test(cleanFirst) || !NAME_REGEX.test(cleanFirst)) {
+      errors.firstName = "Letters only (no numbers).";
+    }
+
+    const cleanLast = lastName.trim();
+    if (!cleanLast) {
+      errors.lastName = "Last name is required.";
+    } else if (/\d/.test(cleanLast) || !NAME_REGEX.test(cleanLast)) {
+      errors.lastName = "Letters only (no numbers).";
+    }
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      errors.email = "Email address is required.";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errors.email = "Enter a valid email address.";
+    }
+
+    const compactPhone = phone.replace(/[\s-]/g, "");
+    if (!compactPhone) {
+      errors.phone = "Phone number is required.";
+    } else if (!INDIAN_PHONE_REGEX.test(compactPhone)) {
+      errors.phone =
+        "Enter a valid 10-digit Indian mobile number (e.g., 9876543210 or +91 9876543210).";
+    }
+
+    if (!password || password.length < 8) {
+      errors.password = "Password must be at least 8 characters.";
+    }
+
+    if (password !== confirmPassword) {
+      errors.confirmPassword = "Passwords do not match.";
+    }
+
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
 
   const handleRegister = async (e) => {
     e.preventDefault();
     setError(null);
 
-    if (password !== confirmPassword) {
-      return setError("Passwords do not match.");
+    if (!validateForm()) {
+      return;
     }
+
     if (!agreedToTerms) {
       return setError("You must agree to the Terms of Service.");
     }
+
+    // Normalize Indian number to +91XXXXXXXXXX
+    const digitsOnly = phone.replace(/\D/g, "");
+    const normalizedPhone = `+91${digitsOnly.slice(-10)}`;
 
     setLoading(true);
     try {
@@ -40,7 +115,7 @@ const Register = () => {
         first_name: firstName.trim(),
         last_name: lastName.trim(),
         email: email.trim().toLowerCase(),
-        phone_number: phone.trim(),
+        phone_number: normalizedPhone,
         password,
       });
       navigate("/verify-email-otp", {
@@ -50,7 +125,9 @@ const Register = () => {
       const errorData = err.response?.data;
       let errorMsg = "Registration failed. Please check your details.";
       if (errorData) {
-        if (errorData.email) errorMsg = errorData.email[0];
+        if (errorData.first_name) errorMsg = errorData.first_name[0];
+        else if (errorData.last_name) errorMsg = errorData.last_name[0];
+        else if (errorData.email) errorMsg = errorData.email[0];
         else if (errorData.phone_number) errorMsg = errorData.phone_number[0];
         else if (errorData.password) errorMsg = errorData.password[0];
         else if (typeof errorData === "string") errorMsg = errorData;
@@ -60,12 +137,13 @@ const Register = () => {
       setLoading(false);
     }
   };
+
   const handleGoogleLogin = useGoogleLogin({
     onSuccess: (tokenResponse) => {
       dispatch(googleLoginUser(tokenResponse.access_token));
     },
     onError: () => {
-      console.error("Google Sign-In failed");
+      setError("Google Sign-In failed. Please try again.");
     },
   });
 
@@ -99,119 +177,205 @@ const Register = () => {
             </h2>
           </div>
 
-          <form onSubmit={handleRegister} className="space-y-4">
+          <form onSubmit={handleRegister} noValidate className="space-y-4">
             {/* First Name & Last Name */}
             <div className="grid grid-cols-2 gap-3">
-              <input
-                type="text"
-                required
-                placeholder="First Name"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full px-4 py-3 text-[14px] border border-gray-200 rounded-md focus:outline-none focus:border-gray-400 placeholder-gray-400"
-              />
-              <input
-                type="text"
-                required
-                placeholder="Last Name"
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="w-full px-4 py-3 text-[14px] border border-gray-200 rounded-md focus:outline-none focus:border-gray-400 placeholder-gray-400"
-              />
+              <div>
+                <input
+                  type="text"
+                  required
+                  placeholder="First Name"
+                  value={firstName}
+                  onChange={handleNameChange("firstName", setFirstName)}
+                  className={`w-full px-4 py-3 text-[14px] border rounded-md focus:outline-none placeholder-gray-400 ${
+                    fieldErrors.firstName
+                      ? "border-red-500 focus:border-red-500"
+                      : "border-gray-200 focus:border-gray-400"
+                  }`}
+                />
+                {fieldErrors.firstName && (
+                  <p className="text-[11px] text-red-600 mt-1">
+                    {fieldErrors.firstName}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <input
+                  type="text"
+                  required
+                  placeholder="Last Name"
+                  value={lastName}
+                  onChange={handleNameChange("lastName", setLastName)}
+                  className={`w-full px-4 py-3 text-[14px] border rounded-md focus:outline-none placeholder-gray-400 ${
+                    fieldErrors.lastName
+                      ? "border-red-500 focus:border-red-500"
+                      : "border-gray-200 focus:border-gray-400"
+                  }`}
+                />
+                {fieldErrors.lastName && (
+                  <p className="text-[11px] text-red-600 mt-1">
+                    {fieldErrors.lastName}
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Email Address */}
-            <input
-              type="email"
-              required
-              placeholder="Email Address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-4 py-3 text-[14px] border border-gray-200 rounded-md focus:outline-none focus:border-gray-400 placeholder-gray-400"
-            />
+            <div>
+              <input
+                type="email"
+                required
+                placeholder="Email Address"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) {
+                    setFieldErrors((prev) => ({ ...prev, email: "" }));
+                  }
+                }}
+                className={`w-full px-4 py-3 text-[14px] border rounded-md focus:outline-none placeholder-gray-400 ${
+                  fieldErrors.email
+                    ? "border-red-500 focus:border-red-500"
+                    : "border-gray-200 focus:border-gray-400"
+                }`}
+              />
+              {fieldErrors.email && (
+                <p className="text-[11px] text-red-600 mt-1">
+                  {fieldErrors.email}
+                </p>
+              )}
+            </div>
 
-            {/* Phone Number */}
-            <input
-              type="tel"
-              required
-              placeholder="Phone Number"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="w-full px-4 py-3 text-[14px] border border-gray-200 rounded-md focus:outline-none focus:border-gray-400 placeholder-gray-400"
-            />
+            {/* Phone Number (Indian Standard) */}
+            <div>
+              <input
+                type="tel"
+                required
+                maxLength={15}
+                placeholder="Phone Number (+91 98765 43210)"
+                value={phone}
+                onChange={handlePhoneChange}
+                className={`w-full px-4 py-3 text-[14px] border rounded-md focus:outline-none placeholder-gray-400 ${
+                  fieldErrors.phone
+                    ? "border-red-500 focus:border-red-500"
+                    : "border-gray-200 focus:border-gray-400"
+                }`}
+              />
+              {fieldErrors.phone && (
+                <p className="text-[11px] text-red-600 mt-1">
+                  {fieldErrors.phone}
+                </p>
+              )}
+            </div>
 
             {/* Password */}
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                required
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-3 text-[14px] border border-gray-200 rounded-md focus:outline-none focus:border-gray-400 placeholder-gray-400 pr-12"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-4 top-3.5 text-gray-400 hover:text-gray-600"
-              >
-                <svg
-                  className="w-5 h-5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
+            <div>
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  required
+                  placeholder="Password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) {
+                      setFieldErrors((prev) => ({ ...prev, password: "" }));
+                    }
+                  }}
+                  className={`w-full px-4 py-3 text-[14px] border rounded-md focus:outline-none placeholder-gray-400 pr-12 ${
+                    fieldErrors.password
+                      ? "border-red-500 focus:border-red-500"
+                      : "border-gray-200 focus:border-gray-400"
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-4 top-3.5 text-gray-400 hover:text-gray-600"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                  />
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                    d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                  />
-                </svg>
-              </button>
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.5"
+                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                    />
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.5"
+                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                    />
+                  </svg>
+                </button>
+              </div>
+              {fieldErrors.password && (
+                <p className="text-[11px] text-red-600 mt-1">
+                  {fieldErrors.password}
+                </p>
+              )}
             </div>
 
             {/* Confirm Password */}
-            <div className="relative">
-              <input
-                type={showConfirmPassword ? "text" : "password"}
-                required
-                placeholder="Confirm Password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-4 py-3 text-[14px] border border-gray-200 rounded-md focus:outline-none focus:border-gray-400 placeholder-gray-400 pr-12"
-              />
-              <button
-                type="button"
-                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-4 top-3.5 text-gray-400 hover:text-gray-600"
-              >
-                <svg
-                  className="w-5 h-5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
+            <div>
+              <div className="relative">
+                <input
+                  type={showConfirmPassword ? "text" : "password"}
+                  required
+                  placeholder="Confirm Password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (fieldErrors.confirmPassword) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        confirmPassword: "",
+                      }));
+                    }
+                  }}
+                  className={`w-full px-4 py-3 text-[14px] border rounded-md focus:outline-none placeholder-gray-400 pr-12 ${
+                    fieldErrors.confirmPassword
+                      ? "border-red-500 focus:border-red-500"
+                      : "border-gray-200 focus:border-gray-400"
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  className="absolute right-4 top-3.5 text-gray-400 hover:text-gray-600"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                  />
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                    d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                  />
-                </svg>
-              </button>
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.5"
+                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                    />
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.5"
+                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                    />
+                  </svg>
+                </button>
+              </div>
+              {fieldErrors.confirmPassword && (
+                <p className="text-[11px] text-red-600 mt-1">
+                  {fieldErrors.confirmPassword}
+                </p>
+              )}
             </div>
 
             {/* Terms Checkbox */}
