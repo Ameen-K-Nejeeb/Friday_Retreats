@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { useSelector } from 'react-redux';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useNavigate, useLocation } from 'react-router-dom';
 
 const API_BASE = 'http://127.0.0.1:8000/api/hotels';
 
@@ -25,6 +25,10 @@ const INITIAL_FORM = {
 };
 
 const AdminHotels = () => {
+    const navigate = useNavigate();
+    const location = useLocation();
+    const baseRoute = location.pathname.startsWith('/staff') ? '/staff' : '/admin';
+
     const { token, role } = useSelector((state) => state.auth);
     const outletContext = useOutletContext() || {};
     const { hasPermission } = outletContext;
@@ -372,7 +376,8 @@ const AdminHotels = () => {
                     {filteredHotels.map((hotel) => (
                         <div
                             key={hotel.id}
-                            className="bg-white border border-[#e8ded9] rounded-2xl overflow-hidden shadow-2xs flex flex-col justify-between"
+                            onClick={() => navigate(`${baseRoute}/hotels/${hotel.id}`)}
+                            className="bg-white border border-[#e8ded9] hover:border-[#5a1c1d] rounded-2xl overflow-hidden shadow-2xs flex flex-col justify-between transition cursor-pointer"
                         >
                             <div>
                                 {/* Cover Image */}
@@ -460,28 +465,41 @@ const AdminHotels = () => {
                             </div>
 
                             {/* Actions Footer */}
-                            {(canEdit || canDelete) && (
-                                <div className="px-5 py-3 bg-[#fdfbf9] border-t border-[#ece3df] flex items-center justify-end gap-2">
-                                    {canEdit && (
-                                        <button
-                                            type="button"
-                                            onClick={() => openEditModal(hotel)}
-                                            className="px-3.5 py-1.5 rounded-lg text-[12px] font-semibold bg-[#f4e6e6] hover:bg-[#ebd5d5] text-[#5a1c1d] transition cursor-pointer"
-                                        >
-                                            Edit &amp; Assign
-                                        </button>
-                                    )}
-                                    {canDelete && (
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDelete(hotel)}
-                                            className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
-                                        >
-                                            Delete
-                                        </button>
-                                    )}
-                                </div>
-                            )}
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="px-5 py-3 bg-[#fdfbf9] border-t border-[#ece3df] flex items-center justify-between gap-2"
+                            >
+                                <button
+                                    type="button"
+                                    onClick={() => navigate(`${baseRoute}/hotels/${hotel.id}`)}
+                                    className="text-[12px] font-semibold text-[#5a1c1d] hover:underline cursor-pointer"
+                                >
+                                    View Rooms →
+                                </button>
+
+                                {(canEdit || canDelete) && (
+                                    <div className="flex items-center gap-2">
+                                        {canEdit && (
+                                            <button
+                                                type="button"
+                                                onClick={() => openEditModal(hotel)}
+                                                className="px-3.5 py-1.5 rounded-lg text-[12px] font-semibold bg-[#f4e6e6] hover:bg-[#ebd5d5] text-[#5a1c1d] transition cursor-pointer"
+                                            >
+                                                Edit &amp; Assign
+                                            </button>
+                                        )}
+                                        {canDelete && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDelete(hotel)}
+                                                className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                                            >
+                                                Delete
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     ))}
                 </div>

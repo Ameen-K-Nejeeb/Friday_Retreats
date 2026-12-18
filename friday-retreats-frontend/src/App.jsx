@@ -27,10 +27,18 @@ import HotelLayout from './layouts/HotelLayout';
 
 import AdminSignOut from './pages/admin/AdminSignOut';
 import AdminProfile from './pages/admin/AdminProfile';
+import AdminHotels from './pages/admin/AdminHotels';
+import AdminHotelDetail from './pages/admin/AdminHotelDetail';
 
 import UserLayout from './layouts/UserLayout';
 import UserProfile from './pages/user/UserProfile';
-import AdminHotels from './pages/admin/AdminHotels';
+import UserPackages from './pages/user/UserPackages';
+import UserHotels from './pages/user/UserHotels';
+import UserHotelDetail from './pages/user/UserHotelDetail';
+import UserPackageDetail from './pages/user/UserPackageDetail';
+import RetreatStayCustomizer from './pages/user/RetreatStayCustomizer';
+import RetreatCheckout from './pages/user/RetreatCheckout';
+
 
 import HotelDashboard from './pages/hotel/HotelDashboard';
 import HotelBookings from './pages/hotel/HotelBookings';
@@ -41,6 +49,8 @@ import HotelAvailability from './pages/hotel/HotelAvailability';
 import HotelMyHotel from './pages/hotel/HotelMyHotel';
 import HotelAccount from './pages/hotel/HotelAccount';
 import HotelSettings from './pages/hotel/HotelSettings';
+import AdminPackages from './pages/admin/AdminPackages';
+import RetreatPackageOverview from './pages/admin/RetreatPackageOverview';
 
 function App() {
     return (
@@ -54,12 +64,18 @@ function App() {
                     <Route path="/verify-email-otp" element={<VerifyEmailOtp />} />
                     <Route path="/forgot-password" element={<ForgotPassword />} />
                     <Route path="/set-password/:uid/:token" element={<SetPassword />} />
+                    <Route path="/retreats/:slugOrId/checkout" element={<RetreatCheckout />} />
                 </Route>
 
-                {/* User Protected Routes */}
-                <Route element={<ProtectedRoute allowedRoles={['USER']} />}>
-                    <Route path="/home" element={<LandingPage />} />
-                </Route>
+                {/* Top-Level Storefront Packages & Hotels Routes */}
+                <Route path="/packages" element={<UserPackages />} />
+                <Route path="/packages/:slugOrId" element={<UserPackageDetail />} />
+                <Route path="/packages/:slugOrId/customize" element={<RetreatStayCustomizer />} />
+                <Route path="/retreats" element={<UserPackages />} />
+                <Route path="/retreats/:slugOrId" element={<UserPackageDetail />} />
+                <Route path="/retreats/:slugOrId/customize" element={<RetreatStayCustomizer />} />
+                <Route path="/hotels" element={<UserHotels />} />
+                <Route path="/hotels/:slugOrId" element={<UserHotelDetail />} />
 
                 {/* Admin Protected Routes */}
                 <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
@@ -76,6 +92,9 @@ function App() {
                         <Route path="profile" element={<AdminProfile />} />
                         <Route path="sign-out" element={<AdminSignOut />} />
                         <Route path="hotels" element={<AdminHotels />} />
+                        <Route path="hotels/:id" element={<AdminHotelDetail />} />
+                        <Route path="packages" element={<AdminPackages />} />
+                        <Route path="packages/:slugOrId" element={<RetreatPackageOverview />} />
                     </Route>
                 </Route>
 
@@ -86,6 +105,9 @@ function App() {
                         <Route path="dashboard" element={<StaffDashboard />} />
                         <Route path="profile" element={<StaffProfile />} />
                         <Route path="hotels" element={<AdminHotels />} />
+                        <Route path="hotels/:id" element={<AdminHotelDetail />} />
+                        <Route path="packages" element={<AdminPackages />} />
+                        <Route path="packages/:slugOrId" element={<RetreatPackageOverview />} />
                     </Route>
                 </Route>
 
@@ -108,11 +130,10 @@ function App() {
                 <Route element={<ProtectedRoute allowedRoles={['USER']} />}>
                     <Route path="/home" element={<LandingPage />} />
                     <Route path="/account" element={<UserLayout />}>
-                    <Route index element={<Navigate to="profile" replace />} />
-                    <Route path="profile" element={<UserProfile />} />
+                        <Route index element={<Navigate to="profile" replace />} />
+                        <Route path="profile" element={<UserProfile />} />
                     </Route>
                 </Route>
-
 
                 {/* Catch-all */}
                 <Route path="*" element={<Navigate to="/" replace />} />

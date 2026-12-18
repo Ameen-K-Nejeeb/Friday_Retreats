@@ -786,7 +786,7 @@ class AdminUserDetailView(APIView):
 class ToggleUserStatusView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def patch(self, request, user_id=None, pk=None):
+    def _toggle(self, request, user_id=None, pk=None):
         if request.user.role != 'ADMIN':
             return Response(
                 {"error": "Admin privileges required."},
@@ -802,17 +802,32 @@ class ToggleUserStatusView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        target.is_active = not target.is_active
+        if 'is_active' in request.data:
+            target.is_active = bool(request.data.get('is_active'))
+        else:
+            target.is_active = not target.is_active
+
         target.save(update_fields=['is_active'])
 
         return Response(
             {
+                "id": target.id,
+                "email": target.email,
                 "message": f"Account {'activated' if target.is_active else 'blocked'} successfully.",
                 "is_active": target.is_active,
             },
             status=status.HTTP_200_OK,
         )
 
+    def patch(self, request, user_id=None, pk=None):
+        return self._toggle(request, user_id=user_id, pk=pk)
+
+    def post(self, request, user_id=None, pk=None):
+        return self._toggle(request, user_id=user_id, pk=pk)
+
+
+
+    
 
 class AdminDeleteUserView(APIView):
     permission_classes = [IsAuthenticated]

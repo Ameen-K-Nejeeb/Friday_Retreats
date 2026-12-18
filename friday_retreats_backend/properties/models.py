@@ -169,3 +169,113 @@ class InventoryAdjustmentLog(models.Model):
 
 
 DailyInventory = RoomInventory
+
+
+
+
+
+class RetreatPackage(models.Model):
+    CATEGORY_CHOICES = [
+        ('WELLNESS', 'Wellness & Ayurveda'),
+        ('NATURE', 'Nature & Hill Escape'),
+        ('ADVENTURE', 'Adventure & Trekking'),
+        ('CORPORATE', 'Corporate Offsite'),
+        ('HONEYMOON', 'Couple & Honeymoon'),
+    ]
+
+    hotel = models.ForeignKey(Hotel, on_delete=models.CASCADE, related_name='retreat_packages')
+    default_room_type = models.ForeignKey(
+        RoomType,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retreat_packages',
+    )
+    title = models.CharField(max_length=200)
+    slug = models.SlugField(max_length=220, unique=True, blank=True)
+    tagline = models.CharField(max_length=255, blank=True, default='')
+    description = models.TextField(blank=True, default='')
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='NATURE')
+
+    duration_nights = models.PositiveSmallIntegerField(default=2)
+    duration_days = models.PositiveSmallIntegerField(default=3)
+    base_price = models.DecimalField(max_digits=10, decimal_places=2)
+    max_guests = models.PositiveSmallIntegerField(default=2)
+
+    inclusions = models.JSONField(default=list, blank=True)
+    exclusions = models.JSONField(default=list, blank=True)
+    highlights = models.JSONField(default=list, blank=True)
+    cover_image = models.ImageField(upload_to='properties/packages/', null=True, blank=True)
+
+    fr_coins_reward = models.PositiveIntegerField(default=100)
+    is_featured = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_packages',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-is_featured', '-created_at']
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base_slug = slugify(self.title) or 'retreat-package'
+            slug = base_slug
+            counter = 1
+            while RetreatPackage.objects.filter(slug=slug).exclude(pk=self.pk).exists():
+                slug = f"{base_slug}-{counter}"
+                counter += 1
+            self.slug = slug
+        if self.duration_nights and not self.duration_days:
+            self.duration_days = self.duration_nights + 1
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.title} ({self.hotel.name})"
+
+
+class MealPlanTier(models.Model):
+    PLAN_CODES = [
+        ('EP', 'EP — Room Only'),
+        ('CP', 'CP — Breakfast Included'),
+        ('MAP', 'MAP — Breakfast & Dinner'),
+        ('AP', 'AP — All Meals Included'),
+    ]
+
+    package = models.ForeignKey(RetreatPackage, on_delete=models.CASCADE, related_name='meal_plans')
+    code = models.CharField(max_length=10, choices=PLAN_CODES, default='CP')
+    label = models.CharField(max_length=120)
+    description = models.CharField(max_length=255, blank=True, default='')
+    price_per_person_per_night = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    is_default = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['price_per_person_per_night', 'id']
+        unique_together = ('package', 'code')
+
+
+class PackageItineraryDay(models.Model):
+    package = models.ForeignKey(RetreatPackage, on_delete=models.CASCADE, related_name='itinerary')
+    day_number = models.PositiveSmallIntegerField(default=1)
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True, default='')
+    activities = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ['day_number', 'id']
+
+class RetreatPackageImage(models.Model):
+    package = models.ForeignKey(RetreatPackage, on_delete=models.CASCADE, related_name='gallery')
+    image = models.ImageField(upload_to='properties/packages/gallery/')
+    caption = models.CharField(max_length=150, blank=True, default='')
+    is_featured = models.BooleanField(default=False)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-is_featured', '-uploaded_at']

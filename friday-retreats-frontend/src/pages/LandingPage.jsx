@@ -35,15 +35,17 @@ const LandingPage = () => {
     const [dates, setDates] = useState('');
     const [guests, setGuests] = useState('2 Adults, 0 Children');
 
+    const homeRoute = token ? '/home' : '/';
+
     const handleLogout = () => {
-    dispatch(logout());
-    navigate('/login', { replace: true });
-};
+        dispatch(logout());
+        navigate('/login', { replace: true });
+    };
 
     const handleSearch = (e) => {
         e.preventDefault();
-        // Hook this up to your properties search route later
-        console.log({ destination, dates, guests });
+        const query = destination.trim();
+        navigate(query ? `/hotels?search=${encodeURIComponent(query)}` : '/hotels');
     };
 
     return (
@@ -52,14 +54,14 @@ const LandingPage = () => {
             <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-sm border-b border-gray-100">
                 <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
                     {/* Brand Logo */}
-                    <Link to="/" className="text-xl font-bold tracking-tight text-[#5a1c1d]">
+                    <Link to={homeRoute} className="text-xl font-bold tracking-tight text-[#5a1c1d]">
                         Friday Retreats
                     </Link>
 
                     {/* Center Nav Links */}
                     <nav className="hidden md:flex items-center space-x-7 text-[13px] font-medium text-gray-600">
                         <Link
-                            to="/"
+                            to={homeRoute}
                             className="text-[#5a1c1d] font-semibold border-b-2 border-[#5a1c1d] py-1"
                         >
                             Explore
@@ -67,15 +69,18 @@ const LandingPage = () => {
                         <a href="#destinations" className="hover:text-[#5a1c1d] transition">
                             Destinations
                         </a>
-                        <a href="#packages" className="hover:text-[#5a1c1d] transition">
+                        <Link to="/packages" className="hover:text-[#5a1c1d] transition">
                             Packages
-                        </a>
-                        <a href="#hotels" className="hover:text-[#5a1c1d] transition">
+                        </Link>
+                        <Link to="/hotels" className="hover:text-[#5a1c1d] transition">
                             Hotels
-                        </a>
-                        <a href="#fr-club" className="hover:text-[#5a1c1d] transition">
+                        </Link>
+                        <Link
+                            to={token ? '/account/profile' : '/packages'}
+                            className="hover:text-[#5a1c1d] transition"
+                        >
                             FR Club
-                        </a>
+                        </Link>
                         <a href="#about" className="hover:text-[#5a1c1d] transition">
                             About
                         </a>
@@ -163,7 +168,6 @@ const LandingPage = () => {
 
             {/* Hero Section */}
             <section className="relative w-full h-[540px] flex flex-col items-center justify-center px-4 overflow-hidden">
-                {/* Background Image */}
                 <div
                     className="absolute inset-0 bg-cover bg-center"
                     style={{
@@ -171,10 +175,8 @@ const LandingPage = () => {
                             "url('https://images.unsplash.com/photo-1593693397690-362cb9666fc2?auto=format&fit=crop&w=1920&q=80')",
                     }}
                 />
-                {/* Soft Top Darkening & Bottom Fade to White */}
                 <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/20 to-white" />
 
-                {/* Hero Copy */}
                 <div className="relative z-10 text-center max-w-3xl mx-auto mb-10">
                     <h1 className="text-4xl md:text-6xl font-bold text-white tracking-tight leading-tight drop-shadow-sm mb-4">
                         Heritage Modernist
@@ -191,7 +193,6 @@ const LandingPage = () => {
                     onSubmit={handleSearch}
                     className="relative z-10 w-full max-w-4xl bg-white rounded-full shadow-[0_12px_35px_rgba(0,0,0,0.12)] p-2 flex flex-col md:flex-row items-center divide-y md:divide-y-0 md:divide-x divide-gray-200"
                 >
-                    {/* Destination */}
                     <div className="flex items-center w-full md:w-1/3 px-5 py-2">
                         <svg className="w-5 h-5 text-gray-400 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
@@ -211,7 +212,6 @@ const LandingPage = () => {
                         </div>
                     </div>
 
-                    {/* Dates */}
                     <div className="flex items-center w-full md:w-1/3 px-5 py-2">
                         <svg className="w-5 h-5 text-gray-400 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
@@ -230,7 +230,6 @@ const LandingPage = () => {
                         </div>
                     </div>
 
-                    {/* Guests */}
                     <div className="flex items-center justify-between w-full md:w-1/3 pl-5 pr-2 py-2">
                         <div className="flex items-center w-full">
                             <svg className="w-5 h-5 text-gray-400 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -249,7 +248,6 @@ const LandingPage = () => {
                             </div>
                         </div>
 
-                        {/* Search Button */}
                         <button
                             type="submit"
                             aria-label="Search"
@@ -274,18 +272,19 @@ const LandingPage = () => {
                             Curated locales offering exceptional heritage experiences.
                         </p>
                     </div>
-                    <a
-                        href="#all-destinations"
+                    <Link
+                        to="/hotels"
                         className="text-[13px] font-semibold text-[#5a1c1d] hover:underline inline-flex items-center"
                     >
                         View all <span className="ml-1">&rarr;</span>
-                    </a>
+                    </Link>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                     {destinations.map((item) => (
                         <div
                             key={item.name}
+                            onClick={() => navigate(`/hotels?search=${encodeURIComponent(item.name)}`)}
                             className="group relative h-[320px] rounded-2xl overflow-hidden shadow-sm cursor-pointer"
                         >
                             <img
@@ -304,7 +303,7 @@ const LandingPage = () => {
             </section>
 
             {/* Footer */}
-            <footer className="mt-auto bg-[#04363e] text-white/80 py-14 px-6">
+            <footer id="about" className="mt-auto bg-[#04363e] text-white/80 py-14 px-6">
                 <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-10">
                     <div>
                         <h4 className="text-lg font-semibold text-[#79b4bc] mb-3">Friday Retreats</h4>
@@ -321,19 +320,19 @@ const LandingPage = () => {
                             Legal
                         </h5>
                         <ul className="space-y-2.5 text-[12px] text-white/65">
+                            <li><Link to="/packages" className="hover:text-white transition">Retreat Packages</Link></li>
+                            <li><Link to="/hotels" className="hover:text-white transition">Partner Hotels</Link></li>
                             <li><a href="#" className="hover:text-white transition">Privacy Policy</a></li>
-                            <li><a href="#" className="hover:text-white transition">Terms of Service</a></li>
-                            <li><a href="#" className="hover:text-white transition">Cookie Policy</a></li>
                         </ul>
                     </div>
 
-                    <div>
+                    <div id="contact">
                         <h5 className="text-[11px] font-bold tracking-widest uppercase text-[#79b4bc] mb-4">
                             Company
                         </h5>
                         <ul className="space-y-2.5 text-[12px] text-white/65">
-                            <li><a href="#" className="hover:text-white transition">About Us</a></li>
-                            <li><a href="#" className="hover:text-white transition">Contact Us</a></li>
+                            <li><a href="#about" className="hover:text-white transition">About Us</a></li>
+                            <li><a href="#contact" className="hover:text-white transition">Contact Us</a></li>
                             <li><a href="#" className="hover:text-white transition">Careers</a></li>
                         </ul>
                     </div>

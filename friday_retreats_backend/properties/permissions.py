@@ -29,3 +29,29 @@ class CanAccessHotelsModule(BasePermission):
             )
 
         return False
+
+
+
+class CanAccessPackagesModule(BasePermission):
+    """
+    Allows ADMIN, superusers, and STAFF whose active StaffRole includes 'package' permissions.
+    """
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+
+        if user.role == 'ADMIN' or user.is_superuser:
+            return True
+
+        if user.role == 'STAFF':
+            assigned_role = getattr(user, 'assigned_role', None)
+            if not assigned_role:
+                return True
+            if not assigned_role.is_active:
+                return False
+            codes = [c.lower() for c in assigned_role.permissions.values_list('code', flat=True)]
+            return any('package' in code for code in codes)
+
+        return False

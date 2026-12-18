@@ -10,10 +10,8 @@ def generate_and_send_email_otp(user):
     # Generate a secure 6-digit OTP
     otp_code = f"{secrets.randbelow(1000000):06d}"
 
-    # Save to database
     OTPRecord.objects.create(user=user, otp=otp_code)
 
-    # Send email
     subject = "Your Friday Retreats Verification Code"
     message = (
         f"Hi {user.first_name or 'there'},\n\n"

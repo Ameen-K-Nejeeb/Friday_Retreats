@@ -12,6 +12,13 @@ from .views import (
     MyHotelRoomDetailView,
     MyHotelRoomListCreateView,
     MyHotelView,
+    RetreatPackageDetailView,
+    RetreatPackageListCreateView,
+    RetreatPackageGalleryDeleteView,
+    PublicHotelDetailView,
+    PublicHotelListView,
+    PublicPackageDetailView,
+    PublicPackageListView,
 )
 
 urlpatterns = [
@@ -30,4 +37,13 @@ urlpatterns = [
     path('my-property/inventory/adjust-total/', MyHotelAdjustTotalInventoryView.as_view(), name='my-hotel-adjust-total'),
     path('my-property/inventory/history/', MyHotelInventoryHistoryView.as_view(), name='my-hotel-inventory-history'),
     path('my-property/inventory/history/<int:pk>/', MyHotelInventoryHistoryDetailView.as_view(), name='my-hotel-inventory-history-detail'),
+
+    path('packages/', RetreatPackageListCreateView.as_view(), name='retreat-package-list-create'),
+    path('packages/<int:pk>/', RetreatPackageDetailView.as_view(), name='retreat-package-detail'),
+    path( 'packages/<int:pk>/gallery/<int:image_id>/', RetreatPackageGalleryDeleteView.as_view(), name='retreat-package-gallery-delete',),
+
+    path('public/hotels/', PublicHotelListView.as_view(), name='public-hotel-list'),
+    path('public/hotels/<str:slug_or_id>/', PublicHotelDetailView.as_view(), name='public-hotel-detail'),
+    path('public/packages/', PublicPackageListView.as_view(), name='public-package-list'),
+    path('public/packages/<str:slug_or_id>/', PublicPackageDetailView.as_view(), name='public-package-detail'),
 ]

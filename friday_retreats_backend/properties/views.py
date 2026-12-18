@@ -1,9 +1,11 @@
 from datetime import date, datetime, timedelta
+import json
+
 from django.db import models, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -13,15 +15,20 @@ from .models import (
     Hotel,
     HotelImage,
     InventoryAdjustmentLog,
+    MealPlanTier,
+    PackageItineraryDay,
+    RetreatPackage,
+    RetreatPackageImage,
     RoomInventory,
     RoomType,
 )
-from .permissions import CanAccessHotelsModule
+from .permissions import CanAccessHotelsModule, CanAccessPackagesModule
 from .serializers import (
     CustomAmenitySerializer,
     HotelImageSerializer,
     HotelSerializer,
     InventoryAdjustmentLogSerializer,
+    RetreatPackageSerializer,
     RoomTypeSerializer,
 )
 
@@ -32,9 +39,15 @@ class HotelListCreateView(APIView):
 
     def get(self, request):
         if request.user.role == 'HOTEL_STAFF':
-            hotels = Hotel.objects.filter(manager=request.user)
+            hotels = Hotel.objects.filter(manager=request.user).prefetch_related(
+                'room_types', 'gallery', 'custom_amenities'
+            )
         else:
-            hotels = Hotel.objects.select_related('manager').prefetch_related('room_types', 'gallery').all()
+            hotels = (
+                Hotel.objects.select_related('manager')
+                .prefetch_related('room_types', 'gallery', 'custom_amenities')
+                .all()
+            )
 
         search = request.query_params.get('search', '').strip()
         if search:
@@ -351,9 +364,11 @@ class MyHotelAdjustTotalInventoryView(APIView):
             if new_total_int < 0:
                 raise ValueError()
         except (ValueError, TypeError):
-            return Response({"error": "New total inventory must be a valid non-negative number."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "New total inventory must be a valid non-negative number."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        # Enforce Minimum Allowed Inventory = max(booked + blocked)
         future_invs = RoomInventory.objects.filter(room_type=room, date__gte=date.today())
         min_allowed = max(((inv.booked_rooms + inv.blocked_rooms) for inv in future_invs), default=0)
 
@@ -455,7 +470,10 @@ class MyHotelInventoryView(APIView):
                 else date.today()
             )
         except ValueError:
-            return Response({"error": "Invalid start_date format. Use YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Invalid start_date format. Use YYYY-MM-DD."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             raw_days = int(request.query_params.get('days', 7))
@@ -488,7 +506,11 @@ class MyHotelInventoryView(APIView):
                     "blocked_rooms": blocked,
                     "available_rooms": available,
                     "block_reason": inv.block_reason if inv else "",
-                    "price": str(inv.price_override) if (inv and inv.price_override is not None) else str(rt.base_price),
+                    "price": (
+                        str(inv.price_override)
+                        if (inv and inv.price_override is not None)
+                        else str(rt.base_price)
+                    ),
                 })
 
             matrix.append({
@@ -530,17 +552,26 @@ class MyHotelInventoryView(APIView):
             start_date = datetime.strptime(str(start_str), "%Y-%m-%d").date()
             end_date = datetime.strptime(str(end_str), "%Y-%m-%d").date()
         except (ValueError, TypeError):
-            return Response({"error": "Valid start_date and end_date (YYYY-MM-DD) are required."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Valid start_date and end_date (YYYY-MM-DD) are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if end_date < start_date or (end_date - start_date).days > 60:
-            return Response({"error": "Date range must be valid and 60 days or fewer."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Date range must be valid and 60 days or fewer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             blocked_int = int(blocked_rooms)
             if blocked_int < 0:
                 raise ValueError()
         except (ValueError, TypeError):
-            return Response({"error": "Blocked rooms must be a non-negative integer."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Blocked rooms must be a non-negative integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         with transaction.atomic():
             num_days = (end_date - start_date).days + 1
@@ -570,7 +601,9 @@ class MyHotelInventoryView(APIView):
                 inv.blocked_rooms = blocked_int
                 inv.block_reason = block_reason if blocked_int > 0 else ""
                 if price_override is not None:
-                    inv.price_override = price_override if str(price_override).strip() != "" else None
+                    inv.price_override = (
+                        price_override if str(price_override).strip() != "" else None
+                    )
                 inv.updated_by = request.user
                 inv.save()
 
@@ -591,3 +624,237 @@ class MyHotelInventoryView(APIView):
             {"message": f"Availability block updated for {room_type.name} ({num_days} day(s))."},
             status=status.HTTP_200_OK,
         )
+
+
+def _sync_package_nested(package, raw_meal_plans, raw_itinerary):
+    if raw_meal_plans is not None:
+        plans = json.loads(raw_meal_plans) if isinstance(raw_meal_plans, str) else raw_meal_plans
+        if isinstance(plans, list):
+            package.meal_plans.all().delete()
+            for idx, item in enumerate(plans):
+                MealPlanTier.objects.create(
+                    package=package,
+                    code=str(item.get('code', 'CP')).upper()[:10],
+                    label=str(item.get('label', '')).strip() or f"Tier {idx + 1}",
+                    description=str(item.get('description', '')).strip(),
+                    price_per_person_per_night=item.get('price_per_person_per_night') or 0,
+                    is_default=bool(item.get('is_default', idx == 0)),
+                )
+
+    if raw_itinerary is not None:
+        days = json.loads(raw_itinerary) if isinstance(raw_itinerary, str) else raw_itinerary
+        if isinstance(days, list):
+            package.itinerary.all().delete()
+            for idx, d in enumerate(days):
+                acts = d.get('activities', [])
+                if isinstance(acts, str):
+                    acts = [a.strip() for a in acts.split(',') if a.strip()]
+                PackageItineraryDay.objects.create(
+                    package=package,
+                    day_number=int(d.get('day_number') or (idx + 1)),
+                    title=str(d.get('title', '')).strip() or f"Day {idx + 1}",
+                    description=str(d.get('description', '')).strip(),
+                    activities=acts if isinstance(acts, list) else [],
+                )
+
+
+def _save_package_gallery_files(package, files):
+    for f in files or []:
+        RetreatPackageImage.objects.create(package=package, image=f)
+
+
+class RetreatPackageListCreateView(APIView):
+    permission_classes = [IsAuthenticated, CanAccessPackagesModule]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        qs = (
+            RetreatPackage.objects.select_related('hotel', 'default_room_type')
+            .prefetch_related('meal_plans', 'itinerary', 'gallery')
+        )
+        search = request.query_params.get('search', '').strip()
+        hotel_id = request.query_params.get('hotel_id', '').strip()
+        category = request.query_params.get('category', '').strip()
+
+        if search:
+            qs = qs.filter(
+                models.Q(title__icontains=search)
+                | models.Q(hotel__name__icontains=search)
+                | models.Q(hotel__location__icontains=search)
+            )
+        if hotel_id:
+            qs = qs.filter(hotel_id=hotel_id)
+        if category:
+            qs = qs.filter(category=category)
+
+        return Response(
+            RetreatPackageSerializer(qs, many=True, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = RetreatPackageSerializer(data=request.data, context={'request': request})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            package = serializer.save(created_by=request.user)
+            _sync_package_nested(
+                package,
+                request.data.get('meal_plans'),
+                request.data.get('itinerary'),
+            )
+            _save_package_gallery_files(package, request.FILES.getlist('gallery_images'))
+
+        return Response(
+            RetreatPackageSerializer(package, context={'request': request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class RetreatPackageDetailView(APIView):
+    permission_classes = [IsAuthenticated, CanAccessPackagesModule]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request, pk):
+        package = get_object_or_404(RetreatPackage, pk=pk)
+        return Response(
+            RetreatPackageSerializer(package, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+        package = get_object_or_404(RetreatPackage, pk=pk)
+        serializer = RetreatPackageSerializer(
+            package, data=request.data, partial=True, context={'request': request}
+        )
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            updated = serializer.save()
+            _sync_package_nested(
+                updated,
+                request.data.get('meal_plans'),
+                request.data.get('itinerary'),
+            )
+            _save_package_gallery_files(updated, request.FILES.getlist('gallery_images'))
+
+        return Response(
+            RetreatPackageSerializer(updated, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        if request.user.role != 'ADMIN':
+            return Response(
+                {"error": "Only Admin can delete retreat packages."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        package = get_object_or_404(RetreatPackage, pk=pk)
+        package.delete()
+        return Response({"message": "Retreat package deleted."}, status=status.HTTP_200_OK)
+
+
+class RetreatPackageGalleryDeleteView(APIView):
+    permission_classes = [IsAuthenticated, CanAccessPackagesModule]
+
+    def delete(self, request, pk, image_id):
+        package = get_object_or_404(RetreatPackage, pk=pk)
+        photo = get_object_or_404(RetreatPackageImage, pk=image_id, package=package)
+        if photo.image:
+            photo.image.delete(save=False)
+        photo.delete()
+        return Response({"message": "Gallery image removed."}, status=status.HTTP_200_OK)
+
+
+# Public Storefront Endpoints (Customer Discovery)
+class PublicHotelListView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        hotels = Hotel.objects.filter(is_active=True).prefetch_related('room_types', 'gallery')
+        search = request.query_params.get('search', '').strip()
+        location = request.query_params.get('location', '').strip()
+
+        if search:
+            hotels = hotels.filter(
+                models.Q(name__icontains=search)
+                | models.Q(location__icontains=search)
+                | models.Q(tagline__icontains=search)
+            )
+        if location:
+            hotels = hotels.filter(location__icontains=location)
+
+        return Response(
+            HotelSerializer(hotels, many=True, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicHotelDetailView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, slug_or_id):
+        if str(slug_or_id).isdigit():
+            hotel = get_object_or_404(Hotel, pk=int(slug_or_id), is_active=True)
+        else:
+            hotel = get_object_or_404(Hotel, slug=slug_or_id, is_active=True)
+
+        data = HotelSerializer(hotel, context={'request': request}).data
+        data['packages'] = RetreatPackageSerializer(
+            hotel.retreat_packages.filter(is_active=True).prefetch_related(
+                'meal_plans', 'itinerary', 'gallery'
+            ),
+            many=True,
+            context={'request': request},
+        ).data
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class PublicPackageListView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        qs = (
+            RetreatPackage.objects.filter(is_active=True, hotel__is_active=True)
+            .select_related('hotel', 'default_room_type')
+            .prefetch_related('meal_plans', 'itinerary', 'gallery')
+        )
+        search = request.query_params.get('search', '').strip()
+        category = request.query_params.get('category', '').strip()
+        featured = request.query_params.get('featured', '').strip().lower()
+
+        if search:
+            qs = qs.filter(
+                models.Q(title__icontains=search)
+                | models.Q(hotel__name__icontains=search)
+                | models.Q(hotel__location__icontains=search)
+            )
+        if category and category != 'ALL':
+            qs = qs.filter(category=category)
+        if featured in ['true', '1']:
+            qs = qs.filter(is_featured=True)
+
+        return Response(
+            RetreatPackageSerializer(qs, many=True, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicPackageDetailView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, slug_or_id):
+        if str(slug_or_id).isdigit():
+            pkg = get_object_or_404(RetreatPackage, pk=int(slug_or_id), is_active=True)
+        else:
+            pkg = get_object_or_404(RetreatPackage, slug=slug_or_id, is_active=True)
+
+        data = RetreatPackageSerializer(pkg, context={'request': request}).data
+        data['hotel_rooms'] = RoomTypeSerializer(
+            pkg.hotel.room_types.filter(is_active=True),
+            many=True,
+            context={'request': request},
+        ).data
+        return Response(data, status=status.HTTP_200_OK)
